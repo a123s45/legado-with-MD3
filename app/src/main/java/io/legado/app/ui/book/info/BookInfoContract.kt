@@ -29,8 +29,6 @@ data class BookInfoUiState(
     val webFiles: List<BookInfoWebFile> = emptyList(),
     val highlightedTags: List<HighlightedTag> = emptyList(),
     val kindLabels: List<String> = emptyList(),
-    val groupNames: String? = null,
-    val hasCustomGroup: Boolean = false,
     val readRecordTotalTime: Long = 0L,
     val readRecordTimelineDays: List<ReadRecordTimelineDay> = emptyList(),
     val inBookshelf: Boolean = false,
@@ -153,7 +151,9 @@ data class BookInfoEventUi(
 sealed interface BookInfoSheet {
     data object None : BookInfoSheet
     data object CoverPicker : BookInfoSheet
-    data object GroupPicker : BookInfoSheet
+
+    /** 本地书库定制：移动到文件夹（替代分组选择）。 */
+    data object FolderPicker : BookInfoSheet
 
     /** 已入架书籍的删除 Sheet：其他副本 / 分组 / 删除确认。 */
     data object ShelfDelete : BookInfoSheet
@@ -207,13 +207,20 @@ sealed interface BookInfoIntent {
     data object TocClick : BookInfoIntent
     data object CoverClick : BookInfoIntent
     data object CoverLongClick : BookInfoIntent
-    data object GroupClick : BookInfoIntent
+
+    /** 本地书库定制：打开「移动到文件夹」选择面板。 */
+    data object MoveToFolderClick : BookInfoIntent
+
+    /** 本地书库定制：点击「删除」，弹删除确认（连带源文件）。 */
+    data object DeleteClick : BookInfoIntent
+
+    /** 本地书库定制：选中文件夹后把书移入。 */
+    data class SelectFolder(val folderId: Long) : BookInfoIntent
     data object ChangeSourceClick : BookInfoIntent
     data object ReadRecordClick : BookInfoIntent
     data object RemarkClick : BookInfoIntent
     data class SaveCover(val path: String) : BookInfoIntent
     data class UpdateRemark(val remark: String) : BookInfoIntent
-    data class SelectGroup(val groupId: Long) : BookInfoIntent
     data class SelectCover(val coverUrl: String) : BookInfoIntent
     data class ReplaceWithSource(
         val source: BookSource,
@@ -378,8 +385,6 @@ enum class BookInfoMenuAction {
     CustomButton,
     Edit,
     Share,
-    Upload,
-    SyncRemote,
     Refresh,
     ReadRecord,
     ToggleReadRecordDisabled,
@@ -391,9 +396,16 @@ enum class BookInfoMenuAction {
     CopyTocUrl,
     ToggleCanUpdate,
     ToggleSplitLongChapter,
+    TocScheme,
     ToggleDeleteAlert,
     ClearCache,
     CacheRecovery,
     ShowLog,
     TogglePrivate,
+
+    /** 本地书库定制：删除本书（连带本地源文件）。 */
+    Delete,
+
+    /** 本地书库定制：移动到文件夹。 */
+    MoveToFolder,
 }

@@ -81,27 +81,6 @@ fun BookshelfConfigSheet(
                 .animateContentSize(),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            PillHeaderDivider(title = stringResource(R.string.group))
-
-            CompactDropdownSettingItem(
-                title = stringResource(R.string.group_style),
-                selectedValue = settings.bookGroupStyle.toString(),
-                displayEntries = stringArrayResource(R.array.group_style),
-                entryValues = Array(stringArrayResource(R.array.group_style).size) { it.toString() },
-                onValueChange = { value ->
-                    onUpdate { it.copy(bookGroupStyle = value.toInt()) }
-                }
-            )
-
-            CompactSwitchSettingItem(
-                title = stringResource(R.string.hide_empty_groups),
-                checked = settings.hideEmptyGroups,
-                color = LegadoTheme.colorScheme.surface,
-                onCheckedChange = { value ->
-                    onUpdate { it.copy(hideEmptyGroups = value) }
-                }
-            )
-
             PillHeaderDivider(title = stringResource(R.string.sort))
 
             val sortEntries = stringArrayResource(R.array.bookshelf_px_array)
@@ -148,7 +127,7 @@ fun BookshelfConfigSheet(
                 else settings.bookshelfFolderLayoutModePortrait
 
             // Folder Layout Mode
-            AnimatedVisibility(visible = settings.bookGroupStyle == 2) {
+            AnimatedVisibility(visible = true) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
 
                     CompactDropdownSettingItem(
@@ -226,7 +205,7 @@ fun BookshelfConfigSheet(
                     }
 
                     AnimatedVisibility(
-                        visible = settings.bookGroupStyle == 2 && folderLayoutMode == 0
+                        visible = folderLayoutMode == 0
                     ) {
                         Column(
                             verticalArrangement = Arrangement.spacedBy(8.dp)

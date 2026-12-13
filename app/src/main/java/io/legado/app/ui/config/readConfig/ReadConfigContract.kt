@@ -25,7 +25,7 @@ data class ReadConfigUiState(
     val useUnderline: Boolean = false,
     val readSliderMode: String = "0",
     val doubleHorizontalPage: String = "0",
-    val progressBarBehavior: String = "page",
+    val progressBarBehavior: String = "chapter",
     val mouseWheelPage: Boolean = true,
     val volumeKeyPage: Boolean = true,
     val volumeKeyPageOnPlay: Boolean = true,
@@ -34,6 +34,7 @@ data class ReadConfigUiState(
     val sliderVibrator: Boolean = false,
     val useNewTocSheet: Boolean = true,
     val maxLengthWithNoToc: Int = 3000,
+    val autoSplitLongChapter: Boolean = false,
     val selectVibrator: Boolean = false,
     val autoChangeSource: Boolean = true,
     val autoSuggestDayNight: Boolean = false,
@@ -98,6 +99,7 @@ sealed interface ReadConfigIntent {
     data class SliderVibratorChanged(val value: Boolean) : ReadConfigIntent
     data class UseNewTocSheetChanged(val value: Boolean) : ReadConfigIntent
     data class MaxLengthWithNoTocChanged(val value: Int) : ReadConfigIntent
+    data class AutoSplitLongChapterChanged(val value: Boolean) : ReadConfigIntent
     data class SelectVibratorChanged(val value: Boolean) : ReadConfigIntent
     data class AutoChangeSourceChanged(val value: Boolean) : ReadConfigIntent
     data class SelectTextChanged(val value: Boolean) : ReadConfigIntent

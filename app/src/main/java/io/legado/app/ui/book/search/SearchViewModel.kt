@@ -187,6 +187,25 @@ class SearchViewModel(
                 submitSearch(intent.keyword)
             }
 
+            // 本地书库定制：切换「只搜本地 / 网络书源」。
+            // 切到本地时立刻停掉在跑的网络搜索并回到建议面板（本地结果就在那里）。
+            is SearchIntent.SetLocalOnly -> {
+                if (_uiState.value.localOnly == intent.enabled) return
+                stopSearch(manualStop = false)
+                searchJob?.cancel()
+                searchJob = null
+                _uiState.update {
+                    it.copy(
+                        localOnly = intent.enabled,
+                        results = persistentListOf(),
+                        isSearching = false,
+                        hasMore = false,
+                        committedQuery = "",
+                        showSuggestions = true,
+                    )
+                }
+            }
+
             is SearchIntent.OpenSearchBook -> {
                 emitEffect(
                     SearchEffect.OpenBookInfo(
@@ -478,6 +497,13 @@ class SearchViewModel(
             state.results.isNotEmpty()
         if (isSameRequest && hasActiveSearch) return
 
+        // 本地书库定制：修复「点完就没了」。
+        // 从书籍详情返回时宿主会以 key=null 重新触发 Initialize，lastInitializedKey 由
+        // 上次的关键词变成 null，isSameRequest 变 false，于是走进 clearSearchResults()
+        // 把已输入的关键词和本地命中一起清空——用户看到的就是"点一下结果全没了"。
+        // 这里改为：本次没有带来新的关键词、且当前仍有活跃搜索时，一律保留现场。
+        if (hasActiveSearch && normalizedKey.isNullOrEmpty()) return
+
         clearSearchResults()
 
         val initKey = normalizedKey.orEmpty()
@@ -579,6 +605,12 @@ class SearchViewModel(
     private fun submitSearch(keyOverride: String? = null) {
         val keyword = keyOverride?.trim() ?: queryFlow.value.trim()
         if (keyword.isBlank()) return
+
+        // 本地书库定制：本地模式下不发起任何网络书源请求，结果就在建议面板的书架命中里。
+        if (_uiState.value.localOnly) {
+            updateQuery(keyword, showSuggestions = true)
+            return
+        }
 
         updateQuery(keyword, showSuggestions = false)
 

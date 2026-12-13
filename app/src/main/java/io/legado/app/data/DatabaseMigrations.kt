@@ -10,7 +10,32 @@ import io.legado.app.constant.BookType
 
 object DatabaseMigrations {
 
-    val migrations: Array<Migration> by lazy {
+    private val migration_137_138 = object : Migration(137, 138) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                """CREATE TABLE IF NOT EXISTS `book_folders` (
+                    `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                    `parentId` INTEGER NOT NULL,
+                    `name` TEXT NOT NULL,
+                    `cover` TEXT,
+                    `sortOrder` INTEGER NOT NULL,
+                    `coverPolicy` INTEGER NOT NULL,
+                    `createdAt` INTEGER NOT NULL)"""
+            )
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_book_folders_parentId` ON `book_folders` (`parentId`)")
+            db.execSQL(
+                """CREATE TABLE IF NOT EXISTS `book_folder_refs` (
+                    `bookUrl` TEXT NOT NULL,
+                    `folderId` INTEGER NOT NULL,
+                    `addedAt` INTEGER NOT NULL,
+                    PRIMARY KEY(`bookUrl`, `folderId`),
+                    FOREIGN KEY(`folderId`) REFERENCES `book_folders`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE)"""
+            )
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_book_folder_refs_folderId` ON `book_folder_refs` (`folderId`)")
+        }
+    }
+
+val migrations: Array<Migration> by lazy {
         arrayOf(
             migration_10_11, migration_11_12, migration_12_13, migration_13_14,
             migration_14_15, migration_15_17, migration_17_18, migration_18_19,
@@ -22,6 +47,7 @@ object DatabaseMigrations {
             migration_39_40, migration_40_41, migration_41_42, migration_42_43,
             migration_82_83, migration_98_99, migration_99_100,
             migration_102_103, migration_123_124, migration_124_125, migration_127_128,
+            migration_137_138,
         )
     }
 

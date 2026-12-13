@@ -18,6 +18,7 @@ import io.legado.app.help.book.isLocal
 import io.legado.app.help.book.isVideo
 import io.legado.app.help.book.removeType
 import io.legado.app.model.ReadBook
+import io.legado.app.utils.CoverImageStore
 import io.legado.app.utils.FileUtils
 import io.legado.app.utils.MD5Utils
 import io.legado.app.utils.externalFiles
@@ -176,23 +177,14 @@ class BookInfoEditViewModel(
     fun coverChangeTo(context: Context, uri: Uri) {
         execute {
             runCatching {
-                val suffix = context.contentResolver.getType(uri)?.substringAfterLast("/") ?: "jpg"
-                val coversDir = FileUtils.createFolderIfNotExist(context.externalFiles, "covers")
-                val tempFile = File(coversDir, "${System.currentTimeMillis()}.tmp")
-                uri.inputStream(context).getOrThrow().use { inputStream ->
-                    FileOutputStream(tempFile).use { outputStream ->
-                        inputStream.copyTo(outputStream)
-                    }
+                // 旧写法是原样复制相册原图：一张 4000×6000 的图就那样躺进 covers/，
+                // 书架每画一次封面就要整张读一遍，几十本之后就是"进书架卡到失去响应"。
+                // 统一走 CoverImageStore：限长边 1440、按 EXIF 转正、重编码成几百 KB。
+                val storedPath = CoverImageStore.saveFromUri(context, uri)
+                if (storedPath == null) {
+                    throw IllegalStateException("封面图解码失败：$uri")
                 }
-                val md5 = tempFile.inputStream().use { MD5Utils.md5Encode(it) }
-                val coverFile = File(coversDir, "$md5.$suffix")
-                if (coverFile.exists()) {
-                    tempFile.delete()
-                } else if (!tempFile.renameTo(coverFile)) {
-                    tempFile.copyTo(coverFile, overwrite = true)
-                    tempFile.delete()
-                }
-                _uiState.value = _uiState.value.copy(coverUrl = coverFile.absolutePath)
+                _uiState.value = _uiState.value.copy(coverUrl = storedPath)
             }.onFailure {
                 AppLog.put("书籍封面保存失败\n$it", it, true)
             }

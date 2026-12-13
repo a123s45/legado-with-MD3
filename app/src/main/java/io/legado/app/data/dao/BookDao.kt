@@ -220,6 +220,27 @@ interface BookDao {
     @Query("SELECT * FROM books WHERE type & ${BookType.local} > 0")
     suspend fun getLocal(): List<Book>
 
+    /**
+     * 本地书库搜索：书名 / 作者 / 原始文件名 / 自定义标签任一命中。
+     *
+     * SQL 侧筛选 + LIMIT：调用方原来用 getLocal() 把整张书表读成 Book 对象再在内存里过滤，
+     * 几千本书时每次搜索都要付整库序列化的成本。
+     */
+    @Query(
+        """
+        SELECT * FROM books
+        WHERE type & ${BookType.local} > 0
+          AND (
+              name LIKE '%' || :key || '%' COLLATE NOCASE
+              OR author LIKE '%' || :key || '%' COLLATE NOCASE
+              OR originName LIKE '%' || :key || '%' COLLATE NOCASE
+              OR customTag LIKE '%' || :key || '%' COLLATE NOCASE
+          )
+        LIMIT :limit
+        """
+    )
+    suspend fun searchLocal(key: String, limit: Int): List<Book>
+
     /** 本地书排序指标计算所需的轻量投影（包含私密分组内的本地书，不拉取大文本简介）。 */
     @Query(
         """
@@ -230,6 +251,17 @@ interface BookDao {
         """
     )
     suspend fun getLocalShelfBookUrls(): List<String>
+
+    /** 本地书库定制：书架上的非本地（网络源）书，「网络源」常驻文件夹用 */
+    @Query(
+        """
+        SELECT *
+        FROM books
+        WHERE type & ${BookType.local} = 0
+          AND type & ${BookType.notShelf} = 0
+        """
+    )
+    suspend fun getNetworkShelfBooks(): List<Book>
 
     @Query(
         """

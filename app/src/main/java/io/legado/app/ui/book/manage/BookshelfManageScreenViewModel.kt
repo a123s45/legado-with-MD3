@@ -163,7 +163,6 @@ sealed interface BookshelfManageScreenIntent {
     data class SetExportUseReplace(val enabled: Boolean) : BookshelfManageScreenIntent
     data class SetEnableCustomExport(val enabled: Boolean) : BookshelfManageScreenIntent
     data class SetExportNoChapterName(val enabled: Boolean) : BookshelfManageScreenIntent
-    data class SetExportToWebDav(val enabled: Boolean) : BookshelfManageScreenIntent
     data class SetExportPictureFile(val enabled: Boolean) : BookshelfManageScreenIntent
     data class SetParallelExportBook(val enabled: Boolean) : BookshelfManageScreenIntent
     data class SetExportType(val type: Int) : BookshelfManageScreenIntent
@@ -325,9 +324,6 @@ class BookshelfManageScreenViewModel(
                 updateExportSetting { it.copy(exportNoChapterName = intent.enabled) }
             }
 
-            is BookshelfManageScreenIntent.SetExportToWebDav -> {
-                updateExportSetting { it.copy(exportToWebDav = intent.enabled) }
-            }
 
             is BookshelfManageScreenIntent.SetExportPictureFile -> {
                 updateExportSetting { it.copy(exportPictureFile = intent.enabled) }
@@ -553,7 +549,6 @@ class BookshelfManageScreenViewModel(
                     exportUseReplace = settings.exportUseReplace,
                     enableCustomExport = settings.enableCustomExport,
                     exportNoChapterName = settings.exportNoChapterName,
-                    exportToWebDav = settings.exportToWebDav,
                     exportPictureFile = settings.exportPictureFile,
                     parallelExportBook = settings.parallelExportBook,
                     exportType = settings.exportType,

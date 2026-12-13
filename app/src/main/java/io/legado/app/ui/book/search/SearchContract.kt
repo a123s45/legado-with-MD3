@@ -62,6 +62,12 @@ data class SearchUiState(
     val selectedScopeSourceUrls: ImmutableSet<String> = persistentSetOf(),
     val isAllScope: Boolean = true,
     val isSourceScope: Boolean = false,
+    /**
+     * 本地书库定制：搜索范围开关。
+     * true = 只搜本地书库（书架上已有的书），不发起任何网络书源请求；
+     * false = 原有的网络书源搜索。
+     */
+    val localOnly: Boolean = false,
     val matchMode: MatchMode = MatchMode.DEFAULT,
     val isSearching: Boolean = false,
     val isManualStop: Boolean = false,
@@ -139,6 +145,8 @@ sealed interface SearchIntent {
     data class ToggleScopeSource(val source: BookSourcePart) : SearchIntent
     data class RemoveScopeItem(val scopeName: String) : SearchIntent
     data class SetMatchMode(val mode: MatchMode) : SearchIntent
+    /** 本地书库定制：切换「只搜本地书库 / 网络书源」 */
+    data class SetLocalOnly(val enabled: Boolean) : SearchIntent
     data object ConfirmEmptyScopeAction : SearchIntent
     data object DismissEmptyScopeAction : SearchIntent
     data object OpenSourceManage : SearchIntent

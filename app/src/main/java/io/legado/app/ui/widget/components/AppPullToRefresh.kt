@@ -113,7 +113,10 @@ fun AppPullToRefresh(
                 state = state,
                 enabled = actualEnabled,
                 indicator = {
-                    PullToRefreshDefaults.LoadingIndicator(
+                    // Material3 的 LoadingIndicator 用 Morph 形状逐帧重算贝塞尔曲线
+                    // （findCubicCutPoint 一类，实测在主线程上累计 2.2s）。这里换成
+                    // 普通的环形进度：形态一样跟随拖拽/刷新，但每帧只做一次旋转。
+                    PullToRefreshDefaults.Indicator(
                         state = state,
                         isRefreshing = isRefreshing,
                         modifier = Modifier

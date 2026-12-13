@@ -227,6 +227,8 @@ object SettingsSearchCatalog {
         SettingsSearchItem("backup.backup_path", SettingsSearchPage.Backup, R.string.backup_path, groupIndex = 0, groupTitleRes = R.string.backup_restore),
         SettingsSearchItem("backup.backup", SettingsSearchPage.Backup, R.string.backup, groupIndex = 0, groupTitleRes = R.string.backup_restore, descriptionRes = R.string.backup_summary),
         SettingsSearchItem("backup.restore", SettingsSearchPage.Backup, R.string.restore, groupIndex = 0, groupTitleRes = R.string.backup_restore, descriptionRes = R.string.restore_summary),
+        SettingsSearchItem("backup.export_shelf_layout", SettingsSearchPage.Backup, R.string.export_shelf_layout, groupIndex = 0, groupTitleRes = R.string.backup_restore, descriptionRes = R.string.export_shelf_layout_summary),
+        SettingsSearchItem("backup.import_shelf_layout", SettingsSearchPage.Backup, R.string.import_shelf_layout, groupIndex = 0, groupTitleRes = R.string.backup_restore, descriptionRes = R.string.import_shelf_layout_summary),
         SettingsSearchItem("backup.restore_ignore", SettingsSearchPage.Backup, R.string.restore_ignore, groupIndex = 0, groupTitleRes = R.string.backup_restore, descriptionRes = R.string.restore_ignore_summary),
         SettingsSearchItem("backup.backup_ignore", SettingsSearchPage.Backup, R.string.backup_ignore, groupIndex = 0, groupTitleRes = R.string.backup_restore, descriptionRes = R.string.backup_ignore_summary),
         SettingsSearchItem("backup.menu_import_old_version", SettingsSearchPage.Backup, R.string.menu_import_old_version, groupIndex = 0, groupTitleRes = R.string.backup_restore, descriptionRes = R.string.import_old_summary),

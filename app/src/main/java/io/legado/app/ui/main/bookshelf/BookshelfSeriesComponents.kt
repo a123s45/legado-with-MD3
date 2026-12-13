@@ -44,7 +44,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.legado.app.R
 import io.legado.app.domain.model.settings.BookshelfSettings
-import io.legado.app.ui.book.group.groupCoverFileExtension
 import io.legado.app.ui.config.themeConfig.TagColorPair
 import io.legado.app.ui.main.bookCoverSharedElementKey
 import io.legado.app.ui.theme.BookshelfCoverInnerInset
@@ -59,6 +58,7 @@ import io.legado.app.ui.widget.components.icon.AppIcons
 import io.legado.app.ui.widget.components.menu.AppAction
 import io.legado.app.ui.widget.components.menu.AppActionGroup
 import io.legado.app.ui.widget.components.menu.AppActionMenu
+import io.legado.app.utils.CoverImageStore
 import io.legado.app.utils.FileUtils
 import io.legado.app.utils.MD5Utils
 import io.legado.app.utils.externalFiles
@@ -655,19 +655,10 @@ internal fun BookshelfSeriesNameDialog(
 }
 
 /**
- * 把用户选中的图片复制到 externalFiles/covers，返回本地路径；失败返回 null。
- * 与书架分组封面同一套存储约定：内容 MD5 命名，重复选同一张图不会堆积文件。
+ * 把用户选中的图片压成封面副本，返回私有目录里的路径；失败返回 null。
+ *
+ * 统一走 [CoverImageStore]：限边长 1440、按 EXIF 转正、重编码后落盘。
+ * 不再原样存相册原图——那些图会被每次绘制时整张读取，文件夹一多就是几十次大文件 IO。
  */
 internal suspend fun saveSeriesCover(context: Context, uri: Uri): String? =
-    withContext(Dispatchers.IO) {
-        runCatching {
-            val resolver = context.contentResolver
-            val extension = groupCoverFileExtension(resolver.getType(uri))
-            val bytes = resolver.openInputStream(uri)?.use { it.readBytes() }
-                ?: return@runCatching null
-            val fileName = MD5Utils.md5Encode(bytes.inputStream()) + ".$extension"
-            val file = FileUtils.createFileIfNotExist(context.externalFiles, "covers", fileName)
-            FileOutputStream(file).use { it.write(bytes) }
-            file.absolutePath
-        }.getOrNull()
-    }
+    CoverImageStore.saveFromUri(context, uri)

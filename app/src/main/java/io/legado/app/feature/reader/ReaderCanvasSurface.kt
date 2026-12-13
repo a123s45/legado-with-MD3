@@ -45,6 +45,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
+
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -187,6 +188,51 @@ import kotlin.math.hypot
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
+/**
+ * 长驻手势协程读「组合期最新回调」的容器：普通字段直写，不经过快照状态。
+ *
+ * 为什么不用 `rememberUpdatedState`：它每次组合会比较新值，不同就写快照状态；
+ * 而宿主（ReadBookRouteScreen）每次重组都会重建 lambda 实例，比较永远不等 →
+ * 每次重组必然写入 → 写入使读取该状态的作用域失效 → 又触发重组 → 无限循环。
+ * 实测就是 13.5 秒 R100% 的重组风暴（后台也不停，曾连续烧 346 秒 CPU）。
+ * 普通字段赋值不产生快照记录、不触发任何失效，循环无从谈起。
+ */
+private class LatestRef<T>(initial: T) {
+    var value: T = initial
+}
+
+/** 稳定转发 0 参回调：返回的 lambda 实例固定，调用时现读 [LatestRef]。 */
+@Composable
+private fun <R> rememberLatestFn(current: () -> R): () -> R {
+    val ref = remember { LatestRef(current) }
+    ref.value = current
+    return { ref.value() }
+}
+
+/** 稳定转发 1 参回调。 */
+@Composable
+private fun <A, R> rememberLatestFn(current: (A) -> R): (A) -> R {
+    val ref = remember { LatestRef(current) }
+    ref.value = current
+    return { ref.value(it) }
+}
+
+/** 稳定转发 3 参回调。 */
+@Composable
+private fun <A, B, C, R> rememberLatestFn(current: (A, B, C) -> R): (A, B, C) -> R {
+    val ref = remember { LatestRef(current) }
+    ref.value = current
+    return { a, b, c -> ref.value(a, b, c) }
+}
+
+/** 稳定转发任意非函数对象（如 tapActionGrid）：读取处需改为 `.value`。 */
+@Composable
+private fun <T> rememberLatestRef(current: T): LatestRef<T> {
+    val ref = remember { LatestRef(current) }
+    ref.value = current
+    return ref
+}
+
 /** Compose Canvas reader surface. Gesture arbitration and transforms are independent of ReadView. */
 // 把手圆挂在行底部下方、顶端圆周与竖线末端相切；圆区域在拖动命中时视作竖线的延伸。
 private val SelectionHandleRadius = 7.dp
@@ -313,11 +359,11 @@ fun ReaderCanvasSurface(
     var curlRevealJob by remember { mutableStateOf<Job?>(null) }
     var pendingTurn by remember { mutableStateOf<ReaderTurnDirection?>(null) }
     var pendingTurnOrigin by remember { mutableStateOf<ReaderPageId?>(null) }
-    val latestPreviousPage by rememberUpdatedState(onPreviousPage)
-    val latestNextPage by rememberUpdatedState(onNextPage)
-    val latestPageBoundaryReached by rememberUpdatedState(onPageBoundaryReached)
-    val latestHasNextChapter by rememberUpdatedState(hasNextChapter)
-    val latestHasPreviousChapter by rememberUpdatedState(hasPreviousChapter)
+    val latestPreviousPage = rememberLatestFn(onPreviousPage)
+    val latestNextPage = rememberLatestFn(onNextPage)
+    val latestPageBoundaryReached = rememberLatestFn(onPageBoundaryReached)
+    val latestHasNextChapter = rememberLatestFn(hasNextChapter)
+    val latestHasPreviousChapter = rememberLatestFn(hasPreviousChapter)
 
     /**
      * 翻页放行：窗口里有邻页，或书中业务上存在邻章。手势协程长驻，必须现读最新值，
@@ -333,17 +379,17 @@ fun ReaderCanvasSurface(
             ReaderTurnDirection.PREVIOUS ->
                 ReaderPageNavigator.canTurnPrevious(window, latestHasPreviousChapter())
         }
-    val latestAutoPageStop by rememberUpdatedState(onAutoPageStop)
+    val latestAutoPageStop = rememberLatestFn(onAutoPageStop)
     val latestAutoPagePaused by rememberUpdatedState(autoPagePaused)
     val latestAutoPageActive by rememberUpdatedState(autoPageActive)
-    val latestShowSelectionMenu by rememberUpdatedState(onShowSelectionMenu)
-    val latestTurnToSelectionPage by rememberUpdatedState(onTurnToSelectionPage)
-    val latestDismissSelectionMenu by rememberUpdatedState(onDismissSelectionMenu)
+    val latestShowSelectionMenu = rememberLatestFn(onShowSelectionMenu)
+    val latestTurnToSelectionPage = rememberLatestFn(onTurnToSelectionPage)
+    val latestDismissSelectionMenu = rememberLatestFn(onDismissSelectionMenu)
     val latestSelectionHapticsEnabled by rememberUpdatedState(selectionHapticsEnabled)
     val latestSelectionEnabled by rememberUpdatedState(selectionEnabled)
-    val latestTapActionGrid by rememberUpdatedState(tapActionGrid)
-    val latestTapAction by rememberUpdatedState(onTapAction)
-    val latestReaderInteraction by rememberUpdatedState(onReaderInteraction)
+    val latestTapActionGrid = rememberLatestRef(tapActionGrid)
+    val latestTapAction = rememberLatestFn(onTapAction)
+    val latestReaderInteraction = rememberLatestFn(onReaderInteraction)
     val latestNoAnimationScrollPage by rememberUpdatedState(noAnimationScrollPage)
     // 手势协程长驻，速度挡位必须现读，否则改挡后要等下次重组/手势重启才生效。
     val latestPageTurnSpeed by rememberUpdatedState(pageTurnSpeed)
@@ -352,8 +398,8 @@ fun ReaderCanvasSurface(
     var bookmarkWillRemove by remember { mutableStateOf(false) }
     var bookmarkReturnJob by remember { mutableStateOf<Job?>(null) }
     val latestSwipeToBookmarkEnabled by rememberUpdatedState(swipeToBookmarkEnabled)
-    val latestHasBookmark by rememberUpdatedState(hasBookmarkOnCurrentPage)
-    val latestToggleBookmark by rememberUpdatedState(onToggleBookmark)
+    val latestHasBookmark = rememberLatestFn(hasBookmarkOnCurrentPage)
+    val latestToggleBookmark = rememberLatestFn(onToggleBookmark)
     DisposableEffect(transitionMode) {
         onDispose {
             iosCurl.reset()
@@ -395,7 +441,12 @@ fun ReaderCanvasSurface(
     // 零重组零重绘（对照 shutiao 的 contentOffset 语义）。
     val scrollOffsetState = remember { mutableFloatStateOf(0f) }
     var scrollOffset by scrollOffsetState
-    val latestVisibleBodyTextPosition by rememberUpdatedState {
+    // 这里原来是 rememberUpdatedState { ... }：lambda 字面量每次重组都是新实例，
+    // 相等比较永远不成立 → 每次重组必写一次快照状态。虽然当前没有组合期读者，
+    // 但它是本文件里最后一处「重组即写快照」的点，和已经引发 13 秒风暴的那 14 处
+    // 同源，统一换成普通字段转发。
+    // 显式给出类型参数：尾随 lambda 在 ()->R 与 (A)->R 两个重载之间有歧义。
+    val latestVisibleBodyTextPosition = rememberLatestFn<ReaderVisibleTextPosition?> {
         // 滚动模式要按当前滚动偏移算「屏幕上第一行」；翻页模式整页就是可见内容，
         // 取当前页第一条正文。两条都必须给值，否则点朗读只能退回按 durChapterPos 反查页码。
         if (transitionMode == ReaderTransitionMode.SCROLL) {
@@ -1617,7 +1668,7 @@ fun ReaderCanvasSurface(
                     if (elementHandled) {
                         // Element actions take precedence over reader tap zones.
                     } else dispatchTapAction(
-                        latestTapActionGrid.actionAt(
+                        latestTapActionGrid.value.actionAt(
                             down.position.x,
                             down.position.y,
                             size.width.toFloat(),
@@ -1831,18 +1882,25 @@ fun ReaderCanvasSurface(
                 val edge = ReaderCoverShadowPolicy.edgePx(direction, offsetPx, size.width)
                 val parallax = transitionMode == ReaderTransitionMode.PARALLAX
                 val shadowWidth = (if (parallax) ReaderParallaxPolicy.shadowWidthDp else ReaderCoverShadowPolicy.widthDp) * density
-                val dark = if (parallax) Color(ReaderParallaxPolicy.shadowColorArgb).let {
-                    it.copy(alpha = it.alpha * ReaderParallaxPolicy.shadowFade(
-                        direction, (abs(offsetPx) / size.width).coerceIn(0f, 1f), size.width, shadowWidth))
-                } else Color(ReaderCoverShadowPolicy.colorArgb)
-                drawRect(
-                    Brush.horizontalGradient(
-                        listOf(dark, Color.Transparent),
-                        edge,
-                        edge + shadowWidth,
-                    ),
-                    Offset(edge, 0f),
-                    Size(shadowWidth, size.height),
+                // 阴影色是常量，逐帧只变透明度：把 alpha 交给 drawImage，避免每帧重建渐变 Shader。
+                val shadowArgb = if (parallax) {
+                    ReaderParallaxPolicy.shadowColorArgb
+                } else {
+                    ReaderCoverShadowPolicy.colorArgb
+                }
+                val fade = if (parallax) {
+                    ReaderParallaxPolicy.shadowFade(
+                        direction, (abs(offsetPx) / size.width).coerceIn(0f, 1f),
+                        size.width, shadowWidth
+                    )
+                } else {
+                    1f
+                }
+                val shadowAlpha = fade * ((shadowArgb ushr 24) and 0xFF) / 255f
+                drawShadowGradient(
+                    ReaderShadowGradient.horizontal(shadowArgb, 0),
+                    edge, 0f, shadowWidth, size.height,
+                    alpha = shadowAlpha,
                 )
             }
         }
@@ -2701,6 +2759,71 @@ private fun ReaderTransitionTransforms.forRole(role: PagedLayerRole): ReaderPage
         PagedLayerRole.NEXT -> next
     }
 
+/**
+ * 翻页阴影渐变位图。
+ *
+ * 这些阴影原先每帧都走 `Brush.horizontalGradient/verticalGradient`，而 Compose 的 Brush
+ * 在每次 `draw` 时都会新建一个 Skia Shader（`AndroidShader.ActualLinearGradientShader` →
+ * `createShader`）。翻页动画 60 帧/秒，主线程于是每帧都产生一次原生分配，GC 被拖成十几秒，
+ * 输入事件排队超过 5 秒直接判 ANR（现场栈：主线程 `WaitingForGcToComplete`，
+ * 上一帧停在 `GradientColorLongVerifier.createLinearGradientColorLong`）。
+ *
+ * 渐变端点颜色是常量，逐帧变的只有位置、宽度和 alpha，所以把"渐变本身"预渲染成 1px 位图，
+ * 每帧只 blit 一次：位置/宽度/透明度全部通过 [drawImage] 参数表达，逐帧零分配。
+ */
+private object ReaderShadowGradient {
+    /** 1px 位图在长边方向的采样步数；两端颜色之间线性插值，够平滑了。 */
+    private const val STEPS = 96
+    private val cache = HashMap<Long, ImageBitmap>()
+
+    fun horizontal(startArgb: Int, endArgb: Int): ImageBitmap =
+        get(startArgb, endArgb, vertical = false)
+
+    fun vertical(startArgb: Int, endArgb: Int): ImageBitmap =
+        get(startArgb, endArgb, vertical = true)
+
+    private fun get(startArgb: Int, endArgb: Int, vertical: Boolean): ImageBitmap {
+        val key = (startArgb.toLong() shl 32) or
+            (endArgb.toLong() and 0xFFFFFFFFL) or
+            (if (vertical) 1L shl 62 else 0L)
+        cache[key]?.let { return it }
+        val width = if (vertical) 1 else STEPS
+        val height = if (vertical) STEPS else 1
+        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        val canvas = android.graphics.Canvas(bitmap)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        paint.shader = android.graphics.LinearGradient(
+            0f, 0f, width.toFloat(), height.toFloat(),
+            startArgb, endArgb, Shader.TileMode.CLAMP,
+        )
+        canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), paint)
+        return bitmap.asImageBitmap().also { cache[key] = it }
+    }
+}
+
+/** 把预渲染好的渐变位图拉伸到目标区域；位置/尺寸取整，柔和阴影上看不出差别。 */
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawShadowGradient(
+    image: ImageBitmap,
+    left: Float,
+    top: Float,
+    width: Float,
+    height: Float,
+    alpha: Float = 1f,
+) {
+    if (width <= 0f || height <= 0f || alpha <= 0f) return
+    drawImage(
+        image = image,
+        srcOffset = IntOffset.Zero,
+        srcSize = IntSize(image.width, image.height),
+        dstOffset = IntOffset(left.roundToInt(), top.roundToInt()),
+        dstSize = IntSize(
+            width.roundToInt().coerceAtLeast(1),
+            height.roundToInt().coerceAtLeast(1),
+        ),
+        alpha = alpha,
+    )
+}
+
 private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawCurlFrontShadows(
     frame: PageCurlFrame,
     paths: ReaderCurlRenderPaths,
@@ -2717,29 +2840,19 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawCurlFrontShadow
                 (frame.control1.y - frame.touch.y).toDouble()
             ) * 180.0 / PI).toFloat()
             withTransform({ rotate(rotation, Offset(frame.control1.x, frame.control1.y)) }) {
-                drawRect(
-                    Brush.horizontalGradient(
-                        if (reverse) listOf(
-                            Color(ReaderCurlVisualPolicy.frontShadowDarkArgb),
-                            Color.Transparent
-                        ) else listOf(
-                            Color.Transparent,
-                            Color(ReaderCurlVisualPolicy.frontShadowDarkArgb)
-                        ),
-                        left,
-                        right
+                val shadowArgb = ReaderCurlVisualPolicy.frontShadowDarkArgb
+                drawShadowGradient(
+                    ReaderShadowGradient.horizontal(
+                        if (reverse) shadowArgb else Color.Transparent.toArgb(),
+                        if (reverse) Color.Transparent.toArgb() else shadowArgb,
                     ),
-                    Offset(
-                        left,
-                        frame.control1.y - hypot(
-                            size.width.toDouble(),
-                            size.height.toDouble()
-                        ).toFloat()
-                    ),
-                    Size(
-                        right - left,
-                        hypot(size.width.toDouble(), size.height.toDouble()).toFloat()
-                    )
+                    left,
+                    frame.control1.y - hypot(
+                        size.width.toDouble(),
+                        size.height.toDouble()
+                    ).toFloat(),
+                    right - left,
+                    hypot(size.width.toDouble(), size.height.toDouble()).toFloat(),
                 )
             }
         }
@@ -2758,18 +2871,13 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawCurlFrontShadow
                 if (hmg > diagonal) frame.control2.x - 25f - hmg else frame.control2.x - diagonal
             val right = if (hmg > diagonal) frame.control2.x + diagonal - hmg else frame.control2.x
             withTransform({ rotate(rotation, Offset(frame.control2.x, frame.control2.y)) }) {
-                drawRect(
-                    Brush.verticalGradient(
-                        if (reverse) listOf(
-                            Color(ReaderCurlVisualPolicy.frontShadowDarkArgb),
-                            Color.Transparent
-                        ) else listOf(
-                            Color.Transparent,
-                            Color(ReaderCurlVisualPolicy.frontShadowDarkArgb)
-                        ),
-                        top,
-                        bottom
-                    ), Offset(left, top), Size(right - left, bottom - top)
+                val shadowArgb = ReaderCurlVisualPolicy.frontShadowDarkArgb
+                drawShadowGradient(
+                    ReaderShadowGradient.vertical(
+                        if (reverse) shadowArgb else Color.Transparent.toArgb(),
+                        if (reverse) Color.Transparent.toArgb() else shadowArgb,
+                    ),
+                    left, top, right - left, bottom - top,
                 )
             }
         }
@@ -2855,7 +2963,15 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawCurlBackShadow(
     val right = if (reverse) frame.start1.x + shadowWidth else frame.start1.x
     if (right <= left) return
     withTransform({ rotate(frame.degrees, Offset(frame.start1.x, frame.start1.y)) }) {
-        drawRect(Brush.horizontalGradient(if (reverse) listOf(Color(ReaderCurlVisualPolicy.backShadowDarkArgb), Color.Transparent) else listOf(Color.Transparent, Color(ReaderCurlVisualPolicy.backShadowDarkArgb)), left, right), Offset(left, frame.start1.y), Size(right - left, hypot(size.width.toDouble(), size.height.toDouble()).toFloat()))
+        val backShadowArgb = ReaderCurlVisualPolicy.backShadowDarkArgb
+        drawShadowGradient(
+            ReaderShadowGradient.horizontal(
+                if (reverse) backShadowArgb else Color.Transparent.toArgb(),
+                if (reverse) Color.Transparent.toArgb() else backShadowArgb,
+            ),
+            left, frame.start1.y, right - left,
+            hypot(size.width.toDouble(), size.height.toDouble()).toFloat(),
+        )
     }
 }
 
@@ -2865,7 +2981,15 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawCurlFolderShado
     val left = if (reverse) frame.start1.x - 1f else frame.start1.x - width - 1f
     val right = if (reverse) frame.start1.x + width + 1f else frame.start1.x + 1f
     withTransform({ rotate(frame.degrees, Offset(frame.start1.x, frame.start1.y)) }) {
-        drawRect(Brush.horizontalGradient(if (reverse) listOf(Color.Transparent, Color(ReaderCurlVisualPolicy.folderShadowDarkArgb)) else listOf(Color(ReaderCurlVisualPolicy.folderShadowDarkArgb), Color.Transparent), left, right), Offset(left, frame.start1.y), Size(right - left, hypot(size.width.toDouble(), size.height.toDouble()).toFloat()))
+        val folderShadowArgb = ReaderCurlVisualPolicy.folderShadowDarkArgb
+        drawShadowGradient(
+            ReaderShadowGradient.horizontal(
+                if (reverse) Color.Transparent.toArgb() else folderShadowArgb,
+                if (reverse) folderShadowArgb else Color.Transparent.toArgb(),
+            ),
+            left, frame.start1.y, right - left,
+            hypot(size.width.toDouble(), size.height.toDouble()).toFloat(),
+        )
     }
 }
 

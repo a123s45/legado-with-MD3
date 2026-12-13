@@ -24,7 +24,7 @@ by appCtx.getSharedPreferences("local", Context.MODE_PRIVATE) {
 
     // 内置默认数据的当前版本号，随 assets/defaultData 内容变更而递增
     private const val HTTP_TTS_VERSION = 6
-    private const val TXT_TOC_RULE_VERSION = 4
+    private const val TXT_TOC_RULE_VERSION = 5
     private const val RSS_SOURCE_VERSION = 6
     private const val DICT_RULE_VERSION = 3
 
@@ -83,6 +83,27 @@ by appCtx.getSharedPreferences("local", Context.MODE_PRIVATE) {
             putBoolean("appLocaleMigrated", value)
         }
 
+    /** 本地书库定制：书架默认视图是否已一次性迁移为文件夹分组根目录(2) */
+    var bookshelfFolderViewMigrated: Boolean
+        get() = getBoolean("bookshelfFolderViewMigrated")
+        set(value) {
+            putBoolean("bookshelfFolderViewMigrated", value)
+        }
+
+    /** 本地书库定制：阅读进度条行为是否已一次性迁移为全书章节模式(chapter) */
+    var progressBarBehaviorMigrated: Boolean
+        get() = getBoolean("progressBarBehaviorMigrated")
+        set(value) {
+            putBoolean("progressBarBehaviorMigrated", value)
+        }
+
+    /** 本地书库定制：两个默认常驻文件夹（已读/网络源）是否已初始化 */
+    var defaultFoldersInitialized: Boolean
+        get() = getBoolean("defaultFoldersInitialized")
+        set(value) {
+            putBoolean("defaultFoldersInitialized", value)
+        }
+
     val readHelpVersionIsLast: Boolean
         get() = isLastVersion(1, "readHelpVersion", "firstRead")
 
@@ -94,9 +115,6 @@ by appCtx.getSharedPreferences("local", Context.MODE_PRIVATE) {
 
     val bookSourcesHelpVersionIsLast: Boolean
         get() = isLastVersion(1, "bookSourceHelpVersion", "firstOpenBookSources")
-
-    val webDavBookHelpVersionIsLast: Boolean
-        get() = isLastVersion(1, "webDavBookHelpVersion", "firstOpenWebDavBook")
 
     val ruleHelpVersionIsLast: Boolean
         get() = isLastVersion(1, "ruleHelpVersion")

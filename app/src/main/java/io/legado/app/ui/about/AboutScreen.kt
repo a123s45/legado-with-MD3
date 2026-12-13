@@ -31,6 +31,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.legado.app.BuildConfig
 import io.legado.app.R
 import io.legado.app.constant.AppConst.appInfo
 import io.legado.app.ui.theme.ComposeEngine
@@ -142,6 +143,18 @@ private fun MaterialAboutScreen(
                     .fillMaxWidth()
                     .wrapContentWidth(Alignment.CenterHorizontally)
                     .padding(vertical = 4.dp)
+            )
+            // 源码指纹：编译期对全部源码做内容哈希得到的 16 位十六进制。
+            // 装完包在这里核对一眼，就知道手机上的 APK 是不是当前这轮源码编出来的，
+            // 不必再靠「崩溃日志行号对不对得上源码」去猜（那个方法因 dex 内联帧本来就不成立）。
+            AppText(
+                text = "源码指纹 ${BuildConfig.SOURCE_FINGERPRINT}",
+                style = LegadoTheme.typography.labelSmall,
+                fontSize = 11.sp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .wrapContentWidth(Alignment.CenterHorizontally)
+                    .padding(bottom = 4.dp)
             )
             AppText(
                 text = stringResource(R.string.about_description),

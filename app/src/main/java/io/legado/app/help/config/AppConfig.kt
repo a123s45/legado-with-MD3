@@ -111,8 +111,6 @@ object AppConfig {
     val mediaButtonOnExit get() = aloud.mediaButtonOnExit
     val readAloudByMediaButton get() = aloud.readAloudByMediaButton
     val replaceEnableDefault get() = other.replaceEnableDefault
-    val webDavDir get() = backup.webDavDir
-    val webDavDeviceName get() = backup.webDavDeviceName
     val onlyLatestBackup get() = backup.onlyLatestBackup
     val autoCheckNewBackup get() = backup.autoCheckNewBackup
     val updateToVariant get() = other.updateToVariant

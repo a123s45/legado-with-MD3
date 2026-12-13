@@ -14,7 +14,6 @@ enum class ReaderTapAction(val legacyValue: Int) {
     TOGGLE_REPLACE(9),
     OPEN_CHAPTER_LIST(10),
     OPEN_SEARCH(11),
-    SYNC_PROGRESS(12),
     TOGGLE_READ_ALOUD_PAUSE(13);
 
     companion object {

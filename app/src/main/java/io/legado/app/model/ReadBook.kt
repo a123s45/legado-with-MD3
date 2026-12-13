@@ -25,7 +25,6 @@ import io.legado.app.feature.reader.legacy.LegacyReaderPageDecorationFactory
 import io.legado.app.feature.reader.platform.AndroidReaderHtmlSemanticTextResolver
 import io.legado.app.feature.reader.platform.ReaderAndroidPaginationStyle
 import io.legado.app.feature.reader.platform.ReaderPerfTrace
-import io.legado.app.help.AppWebDav
 import io.legado.app.help.book.BookHelp
 import io.legado.app.help.book.ChapterCacheTheme
 import io.legado.app.help.book.ContentProcessor
@@ -193,6 +192,26 @@ object ReadBook : CoroutineScope by MainScope(), KoinComponent {
     private val otherSettingsGateway: OtherSettingsGateway by inject()
     private val backupSettingsGateway: BackupSettingsGateway by inject()
     private var lastReadLength: Long = 0
+
+    // ── 三把互不相干的锁 ──
+    //
+    // 原来这组职责全部用 `synchronized(this)` / `@Synchronized`，共用 ReadBook 的监视器。
+    // 但它们在不同的线程上、以完全不同的频率被访问：
+    //
+    //   · readRecordLock —— 阅读记录（upReadTime 每翻一页都在主线程抢一次）；
+    //   · loadingLock    —— 章节加载登记（排版线程在 IO 上抢）；
+    //   · windowLock     —— 章节窗口发布（publishReaderChapterInput 等，IO + 主线程都抢）。
+    //
+    // 共用一把锁的后果：翻页时主线程 `upReadTime()` 会和 IO 排版线程抢同一把监视器，
+    // 而排版线程持锁期间可能做同步 `loadContent`（含网络请求）——主线程就在监视器上干等。
+    // 实测是 25.7 秒的「S(等待)100%」掉帧：主线程全程没在跑代码，纯粹在等锁。
+    //
+    // 拆开后三组互不阻塞：翻页记录不再被排版发布挡住，反之亦然。
+    // 语义不变——每组内部仍按原来的临界区范围互斥。
+    private val readRecordLock = Any()
+    private val loadingLock = Any()
+    private val windowLock = Any()
+
     private val loadingChapters = arrayListOf<Int>()
     private val loadingChapterThemeGenerations = hashMapOf<Int, Long>()
     @Volatile
@@ -372,7 +391,7 @@ object ReadBook : CoroutineScope by MainScope(), KoinComponent {
         TextFile.clear()
         MarkdownFile.clear()
         requestWholeBookPageEstimate()
-        synchronized(this) {
+        synchronized(loadingLock) {
             loadingChapters.clear()
             loadingChapterThemeGenerations.clear()
             downloadedChapters.clear()
@@ -397,7 +416,7 @@ object ReadBook : CoroutineScope by MainScope(), KoinComponent {
         callBack?.upMenuView()
         upWebBook(book)
         invalidateChapterThemeIfChanged()
-        synchronized(this) {
+        synchronized(loadingLock) {
             loadingChapters.clear()
             loadingChapterThemeGenerations.clear()
             downloadedChapters.clear()
@@ -841,37 +860,43 @@ object ReadBook : CoroutineScope by MainScope(), KoinComponent {
     internal fun hasAttachedReader(bookUrl: String): Boolean =
         callBack != null && book?.bookUrl == bookUrl
 
-    @Synchronized
     internal fun onRecoveredChapterPublished(bookUrl: String) {
-        if (book?.bookUrl == bookUrl) clearTextChapter()
+        synchronized(windowLock) {
+            if (book?.bookUrl == bookUrl) clearTextChapterLocked()
+        }
     }
 
-    @Synchronized
-    fun clearTextChapter() {
+    fun clearTextChapter() = synchronized(windowLock) { clearTextChapterLocked() }
+
+    /** 需在持有 [windowLock] 时调用。 */
+    private fun clearTextChapterLocked() {
         clearExpiredChapterLoadingJob(true)
         clearTranslationObserverJobs()
         readerChapterInputWindow = ReaderChapterInputWindow()
         clearReaderPagination()
     }
 
-    @Synchronized
-    internal fun invalidateChapterThemeIfChanged(): Boolean {
+    internal fun invalidateChapterThemeIfChanged(): Boolean = synchronized(windowLock) {
         val fingerprint = ChapterCacheTheme.current(bookSource)?.fingerprint
-        if (fingerprint == chapterThemeFingerprint) return false
+        if (fingerprint == chapterThemeFingerprint) return@synchronized false
         chapterThemeFingerprint = fingerprint
         chapterThemeLoadGeneration++
-        clearTextChapter()
-        loadingChapters.clear()
-        loadingChapterThemeGenerations.clear()
-        downloadedChapters.clear()
-        downloadFailChapters.clear()
-        return true
+        clearTextChapterLocked()
+        synchronized(loadingLock) {
+            loadingChapters.clear()
+            loadingChapterThemeGenerations.clear()
+            downloadedChapters.clear()
+            downloadFailChapters.clear()
+        }
+        true
     }
 
-    @Synchronized
-    internal fun publishReaderChapterInput(input: ReaderChapterInput, themeGeneration: Long): Boolean {
-        if (themeGeneration != chapterThemeLoadGeneration) return false
-        if (book?.bookUrl != input.book.bookUrl) return false
+    internal fun publishReaderChapterInput(
+        input: ReaderChapterInput,
+        themeGeneration: Long,
+    ): Boolean = synchronized(windowLock) {
+        if (themeGeneration != chapterThemeLoadGeneration) return@synchronized false
+        if (book?.bookUrl != input.book.bookUrl) return@synchronized false
         readerChapterInputWindow = when (input.chapter.index - durChapterIndex) {
             -1 -> readerChapterInputWindow.copy(previous = input)
             0 -> {
@@ -881,14 +906,13 @@ object ReadBook : CoroutineScope by MainScope(), KoinComponent {
             1 -> readerChapterInputWindow.copy(next = input)
             2 -> if (readerForwardChapterCount == 2) {
                 readerChapterInputWindow.copy(nextPlus = input)
-            } else return false
-            else -> return false
+            } else return@synchronized false
+            else -> return@synchronized false
         }
-        return true
+        true
     }
 
-    @Synchronized
-    private fun moveReaderChapterInputNext() {
+    private fun moveReaderChapterInputNext() = synchronized(windowLock) {
         durChapterPos = 0
         durChapterIndex++
         readerChapterInputWindow = readerChapterInputWindow.let {
@@ -896,8 +920,7 @@ object ReadBook : CoroutineScope by MainScope(), KoinComponent {
         }
     }
 
-    @Synchronized
-    private fun moveReaderChapterInputPrevious(position: Int) {
+    private fun moveReaderChapterInputPrevious(position: Int) = synchronized(windowLock) {
         durChapterPos = position
         durChapterIndex--
         readerChapterInputWindow = readerChapterInputWindow.let {
@@ -917,69 +940,8 @@ object ReadBook : CoroutineScope by MainScope(), KoinComponent {
             }
     }
 
-    fun uploadProgress(toast: Boolean = false, successAction: (() -> Unit)? = null) {
-        book?.let { uploadingBook ->
-            launch(IO) {
-                AppWebDav.uploadBookProgress(uploadingBook, toast) {
-                    ensureActive()
-                    onProgressUploaded(uploadingBook)
-                    successAction?.invoke()
-                }
-            }
-        }
-    }
-
-    /** 上传期间可能重入阅读器并替换 Book 实例，完成时只能保存上传实际修改的同步时间。 */
-    internal fun onProgressUploaded(uploadedBook: Book) {
-        val syncTime = uploadedBook.syncTime
-        appDb.bookDao.upSyncTime(uploadedBook.bookUrl, syncTime)
-        synchronized(this) {
-            book?.takeIf { it.bookUrl == uploadedBook.bookUrl }?.let { currentBook ->
-                currentBook.syncTime = maxOf(currentBook.syncTime, syncTime)
-            }
-        }
-    }
-
-    /**
-     * 同步阅读进度
-     * 如果当前进度快于服务器进度或者没有进度进行上传，如果慢与服务器进度则执行传入动作
-     */
-    fun syncProgress(
-        newProgressAction: ((progress: BookProgress) -> Unit)? = null,
-        uploadSuccessAction: (() -> Unit)? = null,
-        syncSuccessAction: (() -> Unit)? = null
-    ) {
-        if (!backupSettingsGateway.currentSettings.syncBookProgress) return
-        val book = book ?: return
-        Coroutine.async {
-            AppWebDav.getBookProgress(book)
-        }.onError {
-            AppLog.put("拉取阅读进度失败", it)
-        }.onSuccess { progress ->
-            if (progress == null || progress.durChapterIndex < book.durChapterIndex ||
-                (progress.durChapterIndex == book.durChapterIndex
-                        && progress.durChapterPos < book.durChapterPos)
-            ) {
-                // 服务器没有进度或者进度比服务器快，上传现有进度
-                Coroutine.async {
-                    AppWebDav.uploadBookProgress(book) {
-                        onProgressUploaded(book)
-                        uploadSuccessAction?.invoke()
-                    }
-                }
-            } else if (progress.durChapterIndex > book.durChapterIndex ||
-                progress.durChapterPos > book.durChapterPos
-            ) {
-                // 进度比服务器慢，执行传入动作
-                newProgressAction?.invoke(progress)
-            } else {
-                syncSuccessAction?.invoke()
-            }
-        }
-    }
-
     fun startReadSession() {
-        synchronized(this) {
+        synchronized(readRecordLock) {
             readStartTime = System.currentTimeMillis()
             initReadTime()
             startAutoSaveSession()
@@ -987,7 +949,7 @@ object ReadBook : CoroutineScope by MainScope(), KoinComponent {
     }
 
     fun initReadTime() {
-        synchronized(this) {
+        synchronized(readRecordLock) {
             val currentBook = book ?: return
             val currentBookUrl = currentBook.bookUrl
             val currentBookName = currentBook.name
@@ -1018,7 +980,7 @@ object ReadBook : CoroutineScope by MainScope(), KoinComponent {
     }
 
     fun upReadTime() {
-        synchronized(this) {
+        synchronized(readRecordLock) {
             val currentBook = book ?: return
             val currentLength = currentReadLength
             val currentBookUrl = currentBook.bookUrl
@@ -1048,7 +1010,7 @@ object ReadBook : CoroutineScope by MainScope(), KoinComponent {
     }
 
     fun startAutoSaveSession() {
-        synchronized(this) {
+        synchronized(readRecordLock) {
             autoSaveJob?.cancel()
             autoSaveJob = ioScope.launch {
                 while (isActive) {
@@ -1060,14 +1022,14 @@ object ReadBook : CoroutineScope by MainScope(), KoinComponent {
     }
 
     fun stopAutoSaveSession() {
-        synchronized(this) {
+        synchronized(readRecordLock) {
             autoSaveJob?.cancel()
             autoSaveJob = null
         }
     }
 
     fun commitReadSession() {
-        val sessionToCommit = synchronized(this) {
+        val sessionToCommit = synchronized(readRecordLock) {
             val session = currentActiveSession
             currentActiveSession = null
             session
@@ -1081,7 +1043,7 @@ object ReadBook : CoroutineScope by MainScope(), KoinComponent {
      * 内部提交逻辑（auto-save 专用）：保存后立即创建新 session 保证连续记录
      */
     private suspend fun commitSessionInternal() {
-        val sessionToSave = synchronized(this) { currentActiveSession } ?: return
+        val sessionToSave = synchronized(readRecordLock) { currentActiveSession } ?: return
         val sessionDuration = sessionToSave.endTime - sessionToSave.startTime
         if (sessionDuration < MIN_READ_DURATION) {
             return
@@ -1093,7 +1055,7 @@ object ReadBook : CoroutineScope by MainScope(), KoinComponent {
             return
         }
         // 保存成功后立即创建新 session，避免 auto-save 空窗期
-        synchronized(this) {
+        synchronized(readRecordLock) {
             val current = currentActiveSession
             if (current != null &&
                 current.matchesBook(
@@ -1796,23 +1758,29 @@ object ReadBook : CoroutineScope by MainScope(), KoinComponent {
         translationObserverJobs[chapterIndex] = job
     }
 
-    @Synchronized
-    private fun addLoading(index: Int, themeGeneration: Long = chapterThemeLoadGeneration): Boolean {
-        if (themeGeneration != chapterThemeLoadGeneration) return false
-        if (loadingChapters.contains(index)) return false
+    private fun addLoading(
+        index: Int,
+        themeGeneration: Long = chapterThemeLoadGeneration,
+    ): Boolean = synchronized(loadingLock) {
+        if (themeGeneration != chapterThemeLoadGeneration) return@synchronized false
+        if (loadingChapters.contains(index)) return@synchronized false
         loadingChapters.add(index)
         loadingChapterThemeGenerations[index] = themeGeneration
-        return true
+        true
     }
 
-    @Synchronized
     fun removeLoading(index: Int, themeGeneration: Long? = null) {
-        if (themeGeneration != null && loadingChapterThemeGenerations[index] != themeGeneration) return
-        loadingChapters.remove(index)
-        loadingChapterThemeGenerations.remove(index)
+        synchronized(loadingLock) {
+            if (themeGeneration != null &&
+                loadingChapterThemeGenerations[index] != themeGeneration
+            ) {
+                return
+            }
+            loadingChapters.remove(index)
+            loadingChapterThemeGenerations.remove(index)
+        }
     }
 
-    @Synchronized
     internal fun reloadCurrentThemeChapter(
         themeGeneration: Long,
         chapter: BookChapter,
@@ -1820,8 +1788,20 @@ object ReadBook : CoroutineScope by MainScope(), KoinComponent {
         resetPageOffset: Boolean,
         preserveReadAloudPosition: Boolean,
     ) {
-        if (themeGeneration != chapterThemeLoadGeneration || chapter.index !in readerChapterWindowRange) return
-        removeLoading(chapter.index, themeGeneration)
+        // 原来整个函数是 @Synchronized：判定 + removeLoading + loadContent 全在 ReadBook 监视器里。
+        // loadContent 会发网络请求，于是排版线程**持锁做 IO**，而主线程翻页每页都要
+        // upReadTime() 抢同一把锁 —— 主线程就卡在监视器上干等（实测 25.7s 全 S 状态）。
+        // 判定与登记仍要在 loadingLock 内原子完成（否则会漏登记/重复登记），
+        // 但真正的加载必须放掉锁再发起。
+        val shouldLoad = synchronized(loadingLock) {
+            if (themeGeneration != chapterThemeLoadGeneration) return@synchronized false
+            if (chapter.index !in readerChapterWindowRange) return@synchronized false
+            if (loadingChapterThemeGenerations[chapter.index] != themeGeneration) return@synchronized false
+            loadingChapters.remove(chapter.index)
+            loadingChapterThemeGenerations.remove(chapter.index)
+            true
+        }
+        if (!shouldLoad) return
         loadContent(
             chapter.index,
             upContent,
@@ -1833,7 +1813,6 @@ object ReadBook : CoroutineScope by MainScope(), KoinComponent {
     /**
      * 内容加载完成
      */
-    @Synchronized
     fun contentLoadFinish(
         book: Book,
         chapter: BookChapter,
@@ -2012,13 +1991,19 @@ object ReadBook : CoroutineScope by MainScope(), KoinComponent {
         }.await()
     }
 
-    @Synchronized
     fun upToc() {
         val bookSource = bookSource ?: return
         val book = book ?: return
         if (!book.canUpdate) return
-        if (System.currentTimeMillis() - book.lastCheckTime < 600000) return
-        book.lastCheckTime = System.currentTimeMillis()
+        // 原来整个 upToc 是 @Synchronized：判定「10 分钟内不重复」之后，仍在 ReadBook 监视器里
+        // 发起 WebBook.getChapterList —— 持锁做网络请求。这里只把「防重复」这一小段留在锁内，
+        // 网络请求放掉锁再发。
+        val shouldRefresh = synchronized(windowLock) {
+            if (System.currentTimeMillis() - book.lastCheckTime < 600000) return@synchronized false
+            book.lastCheckTime = System.currentTimeMillis()
+            true
+        }
+        if (!shouldRefresh) return
         WebBook.getChapterList(this, bookSource, book).onSuccess(IO) { cList ->
             if (book.bookUrl == ReadBook.book?.bookUrl
                 && cList.size > chapterSize
@@ -2128,6 +2113,22 @@ object ReadBook : CoroutineScope by MainScope(), KoinComponent {
                             chineseConverterType = readSettingsGateway.currentSettings.chineseConverterType,
                         )
                         SourceCallBack.callBackBook(SourceCallBack.SAVE_READ, source, book, it)
+                    }
+                    // 本地书库定制：读完"真完本"自动归入「已读」文件夹。
+                    // 判定与系统「已读」分组一致（canUpdate==false 且读到最后一章）；
+                    // 连载(canUpdate==true)读到最新章不动，避免更新后又乱。
+                    // 只加文件夹引用，不动 group 位掩码、不删书，书本身仍在书架。
+                    if (!book.canUpdate && book.totalChapterNum > 0 &&
+                        book.durChapterIndex >= book.totalChapterNum - 1
+                    ) {
+                        val readUrl = book.bookUrl
+                        ioScope.launch {
+                            runCatching {
+                                appDb.bookFolderDao.addRefs(
+                                    listOf(io.legado.app.data.entities.BookFolderRef(readUrl, io.legado.app.data.entities.BookFolder.ID_READ))
+                                )
+                            }
+                        }
                     }
                     book.update()
                     lastProgressSaveAt = book.durChapterTime
@@ -2267,7 +2268,7 @@ object ReadBook : CoroutineScope by MainScope(), KoinComponent {
                 durChapterIndex = simulatedChapterSize - 1
             }
             clearTextChapter()
-            synchronized(this) {
+            synchronized(loadingLock) {
                 loadingChapters.clear()
                 loadingChapterThemeGenerations.clear()
                 downloadedChapters.clear()

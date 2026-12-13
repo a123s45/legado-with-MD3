@@ -11,6 +11,7 @@ import io.legado.app.constant.EventBus
 import io.legado.app.data.entities.Book
 import io.legado.app.data.entities.BookGroup
 import io.legado.app.data.entities.BookSource
+import io.legado.app.data.repository.BookFolderRepository
 import io.legado.app.data.repository.BookGroupRepository
 import io.legado.app.data.repository.BookRepository
 import io.legado.app.data.repository.BookSourceRepository
@@ -35,7 +36,6 @@ import io.legado.app.domain.repository.BookDomainRepository
 import io.legado.app.domain.usecase.BookshelfSeriesUseCase
 import io.legado.app.domain.usecase.ImportBookshelfUseCase
 import io.legado.app.domain.usecase.RefreshTocUseCase
-import io.legado.app.domain.usecase.UpdateBooksGroupUseCase
 import io.legado.app.exception.NoStackTraceException
 import io.legado.app.help.coroutine.Coroutine
 import io.legado.app.model.CacheBook
@@ -95,7 +95,7 @@ class BookshelfViewModel(
     private val bookshelfRepository: BookshelfRepository,
     private val uploadRepository: UploadRepository,
     private val batchCacheDownloadUseCase: BatchCacheDownloadUseCase,
-    private val updateBooksGroupUseCase: UpdateBooksGroupUseCase,
+    private val bookFolderRepository: BookFolderRepository,
     private val bookshelfSeriesUseCase: BookshelfSeriesUseCase,
     private val refreshTocUseCase: RefreshTocUseCase,
     private val addBookUseCase: AddBookUseCase,
@@ -386,29 +386,34 @@ class BookshelfViewModel(
         combine(groupsFlow, sortConfigFlow, privateMarkersFlow) { groups, sortConfig, markers ->
             Triple(groups, sortConfig, markers)
         }.flatMapLatest { (groups, sortConfig, markers) ->
-            if (groups.isEmpty()) {
-                flowOf(persistentMapOf())
+            // 本地书库定制：分组系统可以整个为空（用户把预设分组全删了 / 从未建过），
+            // 但「全部」这一份书籍数据必须始终存在。
+            // 原实现在 groups.isEmpty() 时直接返回空 map，于是首页读不到任何书——
+            // 单本添加的书会「凭空消失」。这里保证 IdAll 永远有数据。
+            val effectiveGroups = if (groups.any { it.groupId == BookGroup.IdAll }) {
+                groups
             } else {
-                val flows = groups.map { group ->
-                    val effectiveSort = LocalBookshelfSort.resolveEffectiveSort(group.bookSort, sortConfig.sort)
-                    bookshelfRepository.flowBooksWithLocalMetrics(
-                        booksFlow = bookRepository.flowBookShelfByGroup(group.groupId),
-                        effectiveSort = effectiveSort,
-                    ).map { (books, localMetrics) ->
-                        val sorted = bookshelfRepository.sortBooks(
-                            list = books,
-                            group = group,
-                            sort = sortConfig.sort,
-                            sortOrder = sortConfig.sortOrder,
-                            localMetrics = localMetrics,
-                        )
-                        group.groupId to sorted.map { it.toUiItem(markers.isPrivate(it)) }.toImmutableList()
-                    }
+                listOf(BookGroup(groupId = BookGroup.IdAll, groupName = "")) + groups
+            }
+            val flows = effectiveGroups.map { group ->
+                val effectiveSort = LocalBookshelfSort.resolveEffectiveSort(group.bookSort, sortConfig.sort)
+                bookshelfRepository.flowBooksWithLocalMetrics(
+                    booksFlow = bookRepository.flowBookShelfByGroup(group.groupId),
+                    effectiveSort = effectiveSort,
+                ).map { (books, localMetrics) ->
+                    val sorted = bookshelfRepository.sortBooks(
+                        list = books,
+                        group = group,
+                        sort = sortConfig.sort,
+                        sortOrder = sortConfig.sortOrder,
+                        localMetrics = localMetrics,
+                    )
+                    group.groupId to sorted.map { it.toUiItem(markers.isPrivate(it)) }.toImmutableList()
                 }
-                combine(flows) { results ->
-                    results.fold(persistentMapOf<Long, ImmutableList<BookUiItem>>()) { acc, (id, list) ->
-                        acc.putting(id, list)
-                    }
+            }
+            combine(flows) { results ->
+                results.fold(persistentMapOf<Long, ImmutableList<BookUiItem>>()) { acc, (id, list) ->
+                    acc.putting(id, list)
                 }
             }
         }.distinctUntilChanged()
@@ -844,7 +849,7 @@ class BookshelfViewModel(
             BookshelfIntent.InvertVisibleSelection -> invertVisibleSelection()
             is BookshelfIntent.ToggleBookSelection -> toggleBookSelection(intent.bookUrl)
             is BookshelfIntent.SetInFolderRoot -> setInFolderRoot(intent.value)
-            is BookshelfIntent.MoveBooksToGroup -> moveBooksToGroup(intent.bookUrls, intent.groupId)
+            is BookshelfIntent.MoveBooksToFolder -> moveBooksToFolder(intent.bookUrls, intent.folderId)
             is BookshelfIntent.DownloadBooks -> downloadBooks(intent.bookUrls, intent.allChapters)
             is BookshelfIntent.DeleteBooks -> deleteBooks(intent.bookUrls, intent.deleteOriginal)
             is BookshelfIntent.RefreshBooks -> refreshBooks(intent.books)
@@ -1168,12 +1173,13 @@ class BookshelfViewModel(
         clearDragState()
     }
 
-    fun moveBooksToGroup(bookUrls: Set<String>, groupId: Long) {
+    /** 本地书库定制：批量把书移入书库文件夹（分组体系已下线） */
+    fun moveBooksToFolder(bookUrls: Set<String>, folderId: Long) {
         if (bookUrls.isEmpty()) return
         execute {
-            updateBooksGroupUseCase.replaceGroup(bookUrls, groupId)
+            bookFolderRepository.addBooksToFolder(bookUrls.toList(), folderId)
         }.onError {
-            showMessage("更新分组失败\n${it.localizedMessage}")
+            showMessage("移动到文件夹失败\n${it.localizedMessage}")
         }
     }
 

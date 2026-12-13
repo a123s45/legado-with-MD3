@@ -479,6 +479,8 @@ object PreferKey {
     const val sliderVibrator = "sliderVibrator"
     const val useNewTocSheet = "useNewTocSheet"
     const val maxLengthWithNoToc = "maxLengthWithNoToc"
+    /** 长章节自动拆分总开关（默认 false）。 */
+    const val autoSplitLongChapter = "autoSplitLongChapter"
     /** 阅读主题弹窗（背景网格）的列数。 */
     const val themeGridColumns = "themeGridColumns"
     const val selectVibrator = "selectVibrator"

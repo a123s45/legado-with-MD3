@@ -12,4 +12,12 @@ class BackupRestoreUseCase(
     suspend fun restoreLocal(uri: String) {
         gateway.restoreLocal(uri)
     }
+
+    suspend fun exportShelfLayout(uri: String) {
+        gateway.exportShelfLayout(uri)
+    }
+
+    suspend fun importShelfLayout(uri: String) {
+        gateway.importShelfLayout(uri)
+    }
 }

@@ -36,7 +36,8 @@ class BookshelfSettingsRepository : BookshelfSettingsGateway {
 }
 
 internal fun Preferences.toBookshelfSettings() = BookshelfSettings(
-    bookGroupStyle = compatDsInt(PreferKey.bookGroupStyle) ?: 0,
+    // 本地书库定制：偏好缺失时默认文件夹分组视图(2)；已有安装由 App.kt 一次性迁移覆盖
+    bookGroupStyle = compatDsInt(PreferKey.bookGroupStyle) ?: 2,
     hideEmptyGroups = compatDsBoolean(PreferKey.hideEmptyGroups) ?: true,
     bookshelfSort = compatDsInt(PreferKey.bookshelfSort) ?: 0,
     bookshelfSortOrder = compatDsInt(PreferKey.bookshelfSortOrder) ?: 1,

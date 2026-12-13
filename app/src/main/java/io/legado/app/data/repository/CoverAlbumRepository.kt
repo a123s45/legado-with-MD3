@@ -87,12 +87,24 @@ class CoverAlbumRepository(
         }
     }
 
+    // selectedImagePaths 会被每一本无封面书的封面组合调用（书架一次排版几百次），
+    // 每次都 map 全相册图片列表等于 O(相册大小) × O(书数) 的分配量，主线程排版直接卡秒级。
+    // 这里按「相册列表实例 + 选中相册 id」做恒等缓存：StateFlow 更新必然换新实例，
+    // 实例没变内容就没变，直接返回缓存好的两个列表（亮/暗各一份）。
+    private var pathCacheKey: Pair<List<CoverAlbum>, String?>? = null
+    private val cachedSelectedPaths = arrayOfNulls<List<String>>(2)
+
     override fun selectedImagePaths(isDark: Boolean): List<String> {
-        return _albums.value
-            .firstOrNull { it.id == _selection.value.albumId }
-            ?.let { if (isDark) it.darkImages else it.lightImages }
-            ?.map { it.path }
-            .orEmpty()
+        val albums = _albums.value
+        val albumId = _selection.value.albumId
+        val index = if (isDark) 1 else 0
+        if (pathCacheKey?.first !== albums || pathCacheKey?.second != albumId) {
+            pathCacheKey = albums to albumId
+            val album = albums.firstOrNull { it.id == albumId }
+            cachedSelectedPaths[0] = album?.lightImages?.map { it.path }.orEmpty()
+            cachedSelectedPaths[1] = album?.darkImages?.map { it.path }.orEmpty()
+        }
+        return cachedSelectedPaths[index] ?: emptyList()
     }
 
     override suspend fun createAlbum(name: String): String = withContext(Dispatchers.IO) {

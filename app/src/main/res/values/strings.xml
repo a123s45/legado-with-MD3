@@ -2,7 +2,7 @@
 <resources>
     <string name="oxygen_ui_engine" translatable="false">OxygenX</string>
     <!--App-->
-    <string name="app_name">Legado</string>
+    <string name="app_name">书库</string>
     <string name="app_name_a">Legado·A</string>
     <string name="receiving_shared_label">Legado·search</string>
     <string name="tip_perm_request_storage">Legado needs storage access to find and read books. Please go "App Settings" to allow "Storage Permission".</string>
@@ -2125,6 +2125,8 @@
     <string name="use_new_toc_sheet">Use New TOC Sheet</string>
     <string name="no_toc_split_length_title">Chapter Split Length (No Rule Match)</string>
     <string name="no_toc_split_length_summary">Characters per chapter when no TOC rule matches (currently %s)</string>
+    <string name="auto_split_long_chapter_title">Auto-split long chapters</string>
+    <string name="auto_split_long_chapter_summary">Off by default. When off, no book is force-split into Chapter(1)/(2), even if a book still has "Split long chapters" checked.</string>
     <string name="edit_remark">Edit remark</string>
     <string name="book_remark">Book Alias</string>
     <string name="save_to_local">Save to local</string>
@@ -4104,4 +4106,14 @@
     <string name="dimensional_bookshelf_counter" translatable="false">%1$02d / %2$02d</string>
     <string name="dimensional_bookshelf_previous_book">Previous book</string>
     <string name="dimensional_bookshelf_next_book">Next book</string>
+    <string name="export_shelf_layout">Export bookshelf layout</string>
+    <string name="export_shelf_layout_summary">Export all folders, books and memberships; restore the exact shelf after reinstall</string>
+    <string name="import_shelf_layout">Import bookshelf layout</string>
+    <string name="import_shelf_layout_summary">Restore folders and books from a layout file (overwrites current layout; book files must stay in place)</string>
+    <string name="shelf_layout_exported">Bookshelf layout exported</string>
+    <string name="shelf_layout_imported">Bookshelf layout imported</string>
+    <string name="shelf_layout_export_fail">Export failed
+%s</string>
+    <string name="shelf_layout_import_fail">Import failed
+%s</string>
 </resources>

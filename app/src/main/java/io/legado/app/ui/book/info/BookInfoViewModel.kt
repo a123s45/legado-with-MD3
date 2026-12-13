@@ -20,12 +20,10 @@ import io.legado.app.data.entities.BookChapter
 import io.legado.app.data.entities.BookSource
 import io.legado.app.data.entities.SearchBook
 import io.legado.app.data.entities.readRecord.ReadRecordTimelineDay
-import io.legado.app.data.repository.BookGroupRepository
 import io.legado.app.data.repository.BookRepository
 import io.legado.app.data.repository.BookSourceRepository
 import io.legado.app.data.repository.HighlightTagRuleRepository
 import io.legado.app.data.repository.ReadRecordRepository
-import io.legado.app.data.repository.RemoteBookRepository
 import io.legado.app.data.repository.SearchRepository
 import io.legado.app.domain.gateway.BookKnowledgeGateway
 import io.legado.app.domain.gateway.CoverSettingsGateway
@@ -64,7 +62,6 @@ import io.legado.app.help.book.upKind
 import io.legado.app.help.book.updateTo
 import io.legado.app.help.config.LocalConfig
 import io.legado.app.help.coroutine.Coroutine
-import io.legado.app.lib.webdav.ObjectNotFoundException
 import io.legado.app.model.AudioPlay
 import io.legado.app.model.BookCover
 import io.legado.app.model.ReadBook
@@ -107,11 +104,9 @@ import java.io.ByteArrayOutputStream
 
 class BookInfoViewModel(
     application: Application,
-    private val remoteBookRepository: RemoteBookRepository,
     private val readRecordRepository: ReadRecordRepository,
     private val changeBookSourceUseCase: ChangeBookSourceUseCase,
     private val clearBookCacheUseCase: ClearBookCacheUseCase,
-    private val bookGroupRepository: BookGroupRepository,
     private val bookRepository: BookRepository,
     private val findBookshelfConflictUseCase: FindBookshelfConflictUseCase,
     private val resolveBookshelfConflictUseCase: ResolveBookshelfConflictUseCase,
@@ -125,9 +120,9 @@ class BookInfoViewModel(
     private val otherSettingsGateway: OtherSettingsGateway,
     private val privateAccessGateway: PrivateAccessGateway,
     private val privateContentGateway: PrivateContentGateway,
+    private val bookFolderRepository: io.legado.app.data.repository.BookFolderRepository,
 ) : BaseViewModel(application) {
 
-    val allGroups = bookGroupRepository.flowSelect().map { it.toImmutableList() }
 
     // 仅保存“每本书/屏幕”状态；外观与其他设置不在此存储，避免整体重置时被抹掉。
     private val _screenState = MutableStateFlow(BookInfoUiState())
@@ -279,8 +274,6 @@ class BookInfoViewModel(
     private var currentCharacters: List<BookInfoCharacterUi> = emptyList()
     private var currentHighlightedTags: List<HighlightedTag> = emptyList()
     private var currentKindLabels: List<String> = emptyList()
-    private var currentGroupNames: String? = null
-    private var currentHasCustomGroup = false
     private var currentReadRecordTotalTime = 0L
     private var currentReadRecordTimelineDays: List<ReadRecordTimelineDay> = emptyList()
     private var observingReadRecordKey: String? = null
@@ -433,7 +426,6 @@ class BookInfoViewModel(
             BookInfoIntent.CoverLongClick -> currentBook?.getDisplayCover()?.takeIf { it.isNotBlank() }
                 ?.let { showDialog(BookInfoDialog.PhotoPreview(it)) }
 
-            BookInfoIntent.GroupClick -> setSheet(BookInfoSheet.GroupPicker)
             BookInfoIntent.ChangeSourceClick -> currentBook?.uiCopy()
                 ?.apply {
                     // 详情页的 currentBook 多来自书源解析结果，并不带 notShelf 标记，而它才是
@@ -443,6 +435,9 @@ class BookInfoViewModel(
                 }
                 ?.let { setSheet(BookInfoSheet.SourcePicker(it)) }
             BookInfoIntent.ReadRecordClick -> setSheet(BookInfoSheet.ReadRecord)
+            // 本地书库定制：移动到文件夹 / 删除（连带源文件）
+            BookInfoIntent.MoveToFolderClick -> setSheet(BookInfoSheet.FolderPicker)
+            BookInfoIntent.DeleteClick -> setSheet(BookInfoSheet.ShelfDelete)
             BookInfoIntent.RemarkClick -> showDialog(BookInfoDialog.EditRemark(currentBook?.remark))
             is BookInfoIntent.SaveCover -> {
                 saveCoverToGallery(intent.path)
@@ -452,9 +447,9 @@ class BookInfoViewModel(
                 saveRemark(intent.remark)
             }
 
-            is BookInfoIntent.SelectGroup -> {
+            is BookInfoIntent.SelectFolder -> {
                 dismissSheet()
-                updateGroup(intent.groupId)
+                moveToFolder(intent.folderId)
             }
 
             is BookInfoIntent.SelectCover -> {
@@ -690,11 +685,30 @@ class BookInfoViewModel(
 
     fun toggleSplitLongChapter() {
         currentBook?.takeIf { it.isLocal && it.type and BookType.text > 0 }?.let { book ->
-            book.setSplitLongChapter(!book.getSplitLongChapter())
+            val newState = !book.getSplitLongChapter()
+            // 先落库再重建目录：只改内存里的 config 不写回，重新打开书读到的还是旧值，
+            // 用户看到的就是“关了跟没关一样”。目录也必须重建，否则已经拆出来的
+            // 第一章(1)/(2) 会一直留在列表里。
+            book.setSplitLongChapter(newState)
             syncUiState(isTocLoading = true)
-            loadBookInfo(book, canReName = false)
-            if (!book.getSplitLongChapter()) {
-                showMessage(R.string.need_more_time_load_content)
+            execute {
+                bookRepository.update(book)
+                LocalBook.getChapterList(book).let { chapters ->
+                    bookRepository.replaceChaptersAndUpdateBook(book, chapters)
+                    ReadBook.onChapterListUpdated(book)
+                }
+                newState
+            }.onSuccess {
+                showMessage(
+                    if (newState) R.string.split_long_chapters_enabled
+                    else R.string.split_long_chapters_disabled
+                )
+                if (!newState) showMessage(R.string.need_more_time_load_content)
+                syncUiState(isTocLoading = false)
+            }.onError {
+                AppLog.put("更新长章节拆分开关失败\n${it.localizedMessage}", it)
+                showMessage(it.localizedMessage ?: context.getString(R.string.error))
+                syncUiState(isTocLoading = false)
             }
         }
     }
@@ -786,44 +800,6 @@ class BookInfoViewModel(
             }
         }
     }
-    fun syncFromRemote() {
-        val book = currentBook ?: return
-        if (!book.isLocal) return
-
-        execute {
-            setBusy(true)
-            val newBook = remoteBookRepository.syncBookFromRemote(book)
-            bookRepository.delete(book)
-            bookRepository.insert(newBook)
-            newBook
-        }.onSuccess { newBook ->
-            currentBook = newBook
-            inBookshelf = true
-            syncUiState(isTocLoading = true)
-            loadChapter(newBook)
-            showMessage("同步完成")
-        }.onFinally {
-            setBusy(false)
-        }.onError {
-            showMessage(it.localizedMessage ?: "同步失败")
-        }
-    }
-
-    fun uploadBook(success: () -> Unit) {
-        val book = currentBook ?: return
-        execute {
-            setBusy(true)
-            remoteBookRepository.uploadBook(book)
-            saveBook(book)
-        }.onSuccess {
-            success.invoke()
-        }.onFinally {
-            setBusy(false)
-        }.onError {
-            showMessage(it.localizedMessage ?: "操作失败")
-        }
-    }
-
     fun clearCache() {
         currentBook?.let { book ->
             execute {
@@ -1115,7 +1091,6 @@ class BookInfoViewModel(
         execute {
             if (book.isLocal) {
                 book.tocUrl = ""
-                remoteBookRepository.refreshLocalBook(book)
             } else {
                 val bs = bookSource ?: return@execute
                 if (book.originName != bs.bookSourceName) {
@@ -1124,15 +1099,7 @@ class BookInfoViewModel(
             }
             book
         }.onError {
-            when (it) {
-                is ObjectNotFoundException -> {
-                    book.origin = BookType.localTag
-                }
-
-                else -> {
-                    AppLog.put("下载远程书籍<${book.name}>失败", it)
-                }
-            }
+            AppLog.put("刷新书籍<${book.name}>失败", it)
         }.onFinally {
             loadBookInfo(book, canReName = false)
         }
@@ -1214,8 +1181,6 @@ class BookInfoViewModel(
             currentChapterList = toc
             currentRelatedBooks = emptyList()
             currentCharacters = emptyList()
-            currentGroupNames = null
-            currentHasCustomGroup = false
             currentKindLabels = emptyList()
             syncUiState(isTocLoading = false)
             refreshMeta(it)
@@ -1233,8 +1198,6 @@ class BookInfoViewModel(
         currentRelatedBooks = emptyList()
         currentCharacters = emptyList()
         currentKindLabels = emptyList()
-        currentGroupNames = null
-        currentHasCustomGroup = false
         bookSource = source
         syncUiState(isTocLoading = false)
         loadBookCharacters(book.bookUrl)
@@ -1287,11 +1250,6 @@ class BookInfoViewModel(
         execute {
             val kindBefore = book.kind
             book.upKind()
-            val userGroupIds = bookGroupRepository.getIdsSum()
-            val groupAnd = userGroupIds and book.group
-            val hasCustomGroup = book.group > 0L && groupAnd != 0L
-            val groupNames = bookGroupRepository.getGroupNames(book.group).joinToString(",")
-            val normalizedGroupNames = groupNames.ifBlank { null }
             // 只有 upKind 真改写出过差异才落库：全行写会失效书架查询，让正在播形变转场的
             // 书架整屏重组（同一口径见 ReadBookLoadDelegate.initData）。
             if (book.kind != kindBefore) {
@@ -1300,12 +1258,10 @@ class BookInfoViewModel(
             val finalKinds = book.getDisplayTagList()
             val enabledRules = highlightTagRuleRepository.getEnabled()
             val (highlighted, regular) = parseHighlightedTags(finalKinds, enabledRules)
-            HighlightMeta(highlighted, regular, normalizedGroupNames, hasCustomGroup)
+            HighlightMeta(highlighted, regular)
         }.onSuccess {
             currentHighlightedTags = it.highlighted
             currentKindLabels = it.regular
-            currentGroupNames = it.groupNames
-            currentHasCustomGroup = it.hasCustomGroup
             syncUiState()
         }
     }
@@ -1313,8 +1269,6 @@ class BookInfoViewModel(
     private data class HighlightMeta(
         val highlighted: List<HighlightedTag>,
         val regular: List<String>,
-        val groupNames: String?,
-        val hasCustomGroup: Boolean,
     )
 
     private fun loadChapter(
@@ -1455,22 +1409,6 @@ class BookInfoViewModel(
         }
     }
 
-    private fun updateGroup(groupId: Long) {
-        currentBook?.let { book ->
-            book.group = groupId
-            currentGroupNames = null
-            currentHasCustomGroup = false
-            refreshMeta(book)
-            if (inBookshelf) {
-                saveBook(book)
-            } else if (groupId > 0) {
-                addToBookshelf()
-            } else {
-                syncUiState()
-            }
-        }
-    }
-
     private fun updateCover(coverUrl: String) {
         currentBook?.let { book ->
             book.customCoverUrl = coverUrl
@@ -1481,6 +1419,16 @@ class BookInfoViewModel(
             }
         }
     }
+    // 本地书库定制：把当前书移入指定书库文件夹（不动 group 位掩码，纯文件夹归属）
+    private fun moveToFolder(folderId: Long) {
+        val book = currentBook ?: return
+        viewModelScope.launch {
+            runCatching { bookFolderRepository.addBooksToFolder(listOf(book.bookUrl), folderId) }
+                .onSuccess { showMessage("已移动到文件夹") }
+                .onFailure { showMessage("移动失败\n${it.localizedMessage}") }
+        }
+    }
+
     private fun deleteBook(deleteOriginal: Boolean) {
         currentBook?.let { book ->
             LocalConfig.deleteBookOriginal = deleteOriginal
@@ -1577,10 +1525,6 @@ class BookInfoViewModel(
                 )
             }
 
-            BookInfoMenuAction.Upload -> uploadBook {
-                showMessage("上传成功")
-            }
-            BookInfoMenuAction.SyncRemote -> syncFromRemote()
             BookInfoMenuAction.Refresh -> refreshCurrentBook()
             BookInfoMenuAction.ReadRecord -> setSheet(BookInfoSheet.ReadRecord)
             BookInfoMenuAction.Login -> bookSource?.let {
@@ -1611,6 +1555,9 @@ class BookInfoViewModel(
             BookInfoMenuAction.ToggleCanUpdate -> toggleCanUpdate()
             BookInfoMenuAction.ToggleReadRecordDisabled -> toggleReadRecordDisabled()
             BookInfoMenuAction.ToggleSplitLongChapter -> toggleSplitLongChapter()
+            BookInfoMenuAction.TocScheme -> currentBook?.let { book ->
+                io.legado.app.ui.book.toc.scheme.TocSchemeActivity.start(context, book.bookUrl)
+            }
             BookInfoMenuAction.ToggleDeleteAlert -> toggleDeleteAlert()
             BookInfoMenuAction.ClearCache -> emitEffect(
                 BookInfoEffect.RunSourceCallback(
@@ -1628,6 +1575,9 @@ class BookInfoViewModel(
             }
             BookInfoMenuAction.ShowLog -> showAppLog()
             BookInfoMenuAction.TogglePrivate -> toggleBookPrivate()
+            // 本地书库定制：删除 / 移动到文件夹
+            BookInfoMenuAction.Delete -> setSheet(BookInfoSheet.ShelfDelete)
+            BookInfoMenuAction.MoveToFolder -> setSheet(BookInfoSheet.FolderPicker)
         }
     }
 
@@ -1815,8 +1765,6 @@ class BookInfoViewModel(
                 characters = currentCharacters.toImmutableList(),
                 highlightedTags = currentHighlightedTags,
                 kindLabels = currentKindLabels,
-                groupNames = currentGroupNames,
-                hasCustomGroup = currentHasCustomGroup,
                 readRecordTotalTime = currentReadRecordTotalTime,
                 readRecordTimelineDays = currentReadRecordTimelineDays,
                 inBookshelf = inBookshelf,

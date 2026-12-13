@@ -152,28 +152,11 @@ fun ShelfDeleteSheet(
                 }
             }
         }
-        if (isLocal) {
-            Spacer(modifier = Modifier.height(8.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Checkbox(
-                    checked = deleteOriginal,
-                    onCheckedChange = { deleteOriginal = it },
-                    colors = CheckboxDefaults.colors(
-                        checkedColor = LegadoTheme.colorScheme.primary,
-                        checkmarkColor = LegadoTheme.colorScheme.onPrimary,
-                        uncheckedColor = LegadoTheme.colorScheme.onSurfaceVariant,
-                    ),
-                )
-                AppText(
-                    text = stringResource(R.string.delete_book_file),
-                    style = LegadoTheme.typography.bodyMedium,
-                )
-            }
-        }
+        // 本地书库定制：删除统一连带本地源文件，不再提供"是否删源文件"选项
         Spacer(modifier = Modifier.height(16.dp))
         ConfirmDismissButtonsRow(
             onDismiss = onDismissRequest,
-            onConfirm = { onDelete(deleteOriginal) },
+            onConfirm = { onDelete(true) },
             dismissText = stringResource(R.string.cancel),
             confirmText = stringResource(R.string.delete),
         )

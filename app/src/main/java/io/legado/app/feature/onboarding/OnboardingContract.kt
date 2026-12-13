@@ -5,18 +5,15 @@ import io.legado.app.domain.model.settings.ThemeSettings
 import kotlinx.collections.immutable.ImmutableList
 
 /**
- * 欢迎引导流程（隐私 → WebDav → 书籍文件夹 → 主题）的 Compose 契约。
+ * 欢迎引导流程（隐私 → 书籍文件夹 → 主题）的 Compose 契约。
  * 页面文案见 strings.xml 的 onboarding_* 资源。
  */
 @Stable
 data class OnboardingUiState(
     val page: Int = 0,
-    val pageCount: Int = 4,
+    val pageCount: Int = 3,
     val privacyPolicy: String = "",
     val disclaimer: String = "",
-    val webDavUrl: String = "",
-    val webDavAccount: String = "",
-    val webDavPassword: String = "",
     val appAccessPassword: String = "",
     val bookFolderUri: String? = null,
     val theme: ThemeSettings = ThemeSettings(),
@@ -31,16 +28,8 @@ data class OnboardingUiState(
 sealed interface OnboardingIntent {
     data object Next : OnboardingIntent
     data object Prev : OnboardingIntent
-    data class UpdateWebDavUrl(val value: String) : OnboardingIntent
-    data class UpdateWebDavAccount(val value: String) : OnboardingIntent
-    data class UpdateWebDavPassword(val value: String) : OnboardingIntent
-
     /** 应用访问密码，旧实现即时写入 LocalConfig.password */
     data class UpdateAppAccessPassword(val value: String) : OnboardingIntent
-    data object SaveAndTestWebDav : OnboardingIntent
-    data object FetchBackups : OnboardingIntent
-    data class RestoreBackup(val name: String) : OnboardingIntent
-    data object DismissBackupSelector : OnboardingIntent
     data object StartLocalRestore : OnboardingIntent
     data class RestoreLocalFile(val uri: String) : OnboardingIntent
     data object SelectFolder : OnboardingIntent

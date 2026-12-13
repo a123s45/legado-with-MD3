@@ -3,7 +3,8 @@ package io.legado.app.domain.model.settings
 import io.legado.app.data.entities.BookGroup
 
 data class BookshelfSettings(
-    val bookGroupStyle: Int = 0,
+    // 本地书库定制：默认直接进文件夹分组根目录视图(2)，不再是普通 Tab 书架(0)
+    val bookGroupStyle: Int = 2,
     val hideEmptyGroups: Boolean = true,
     val bookshelfSort: Int = 0,
     val bookshelfSortOrder: Int = 1,

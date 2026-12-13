@@ -30,6 +30,64 @@ class TextFile(private var book: Book) {
         private const val txtBufferSize = 8 * 1024 * 1024
         private var textFile: TextFile? = null
 
+        /** 纯排版装饰符开头的行：＊封面…、☆、==== 这类 */
+        private val decorationPrefix = Regex("^[＊*※☆★✦✧#=~_—－·]{1,6}")
+
+        /** EPUB 转 TXT 时留下的文件序号：EP0001 / EP_12 / Episode 7 */
+        private val epSequence = Regex("^(?i)(?:ep|episode|chapterfile)\\s*[_.\\-]?\\s*\\d{1,6}$")
+
+        /** 封面页 / 版权页的说明行关键词 */
+        private val metaLineWord =
+            Regex("(封面|版权|制作|校对|排版|仅供|请勿|下载后|转载|首发|声明|简介[:：]|作者[:：]|书名[:：])")
+
+        /**
+         * 章节语义：带这些字样的短行一定不是正文误判。
+         *
+         * 补齐出版书与网文里常见的无数字短章节名：引子 / 前言 / 附录 / 开篇 / 终 / 完 /
+         * 其一 / 上部 / 下部 —— 旧词表漏了它们，6 字闸门会把这些标准章节名全部拦掉。
+         */
+        private val chapterWord =
+            Regex(
+                "(第|章|节|回|卷|集|部|篇|序|楔子|番外|后记|尾声|正文|目录|" +
+                    "引子|引言|前言|自序|附录|附言|开篇|终章|终|完|完结|全本|" +
+                    "其[一二三四五六七八九十]|上[部篇卷]|下[部篇卷]|中[部篇卷]|外[传篇])"
+            )
+
+        /** 单独一行的纯序号：`1`、`12`、`3.`、`4、` */
+        private val bareNumberTitle = Regex("^[ 　\\t]{0,4}\\d{1,6}[.、]?[ 　\\t]{0,4}$")
+
+        /** 单独一行、用括号包住的序号：`（1）`、`(一)`、`【12】`、`〔3〕` */
+        private val bracketedNumberTitle = Regex(
+            "^[ 　\\t]{0,4}[（(【〔〖「『\\[]\\s*" +
+                "(?:\\d{1,6}|[〇零一二两三四五六七八九十百千万壹贰叁肆伍陆柒捌玖拾佰仟]{1,8})" +
+                "\\s*[）)】〕〗」』\\]][ 　\\t]{0,4}$"
+        )
+
+        /**
+         * 一个正则匹配结果该不该当章节标题。
+         *
+         * 分章规则里"顶格短行""任意编号"这类宽规则，会把封面页说明、EPUB 残留序号、
+         * 正文首句一并认成章节。只在「明显是排版残留」时返回 false，不去猜正常标题：
+         * - 纯装饰符开头
+         * - EP0001 这类文件序号
+         * - 封面 / 版权 / 制作说明行
+         * - 6 字以内、既无数字也无章节字样的短句（顶格规则误判正文首句的典型形态）
+         */
+        private fun isPlausibleChapterTitle(raw: String): Boolean {
+            val title = raw.trim()
+            if (title.isEmpty()) return false
+            // 整行只有一个序号（`1` / `（1）` / `(一)`）是最干净的分节形态：
+            // 汉字序号既没有数字也没有「章」字，会被下面"6 字内的短句"闸门误挡，这里先放行。
+            if (bareNumberTitle.matches(title) || bracketedNumberTitle.matches(title)) return true
+            if (decorationPrefix.containsMatchIn(title)) return false
+            if (epSequence.matches(title)) return false
+            if (title.length <= 30 && metaLineWord.containsMatchIn(title)) return false
+            if (title.length <= 6 && title.none { it.isDigit() } && !chapterWord.containsMatchIn(title)) {
+                return false
+            }
+            return true
+        }
+
         @Synchronized
         private fun getTextFile(book: Book): TextFile {
             if (textFile == null || textFile?.book?.bookUrl != book.bookUrl || book.isLocalModified()) {
@@ -163,6 +221,10 @@ class TextFile(private var book: Book) {
         }
         val toc = arrayListOf<BookChapter>()
         var bookWordCount = 0
+        // 拆分总开关在本次解析内只读一次：正则循环里逐个 match 都去 Koin 取一遍太浪费，
+        // 而且解析过程中设置不会变。
+        val autoSplitLongChapter =
+            book.getSplitLongChapter() && readSettingsGateway.currentSettings.autoSplitLongChapter
         LocalBook.getBookInputStream(book).use { bis ->
             var blockContent: String
             //加载章节
@@ -200,12 +262,19 @@ class TextFile(private var book: Book) {
                 var seekPos = 0
                 //进行正则匹配
                 for (m in pattern.findAll(blockContent)) { //获取匹配到的字符在字符串中的起始位置
+                    // 分章正则里"顶格短行""任意编号"这类宽规则，会把封面页说明、
+                    // EPUB 转 TXT 残留的 EP0001 序号、正文首句也认成章节。一旦成章，
+                    // 目录里就会冒出「＊封面…」「EP0001」「我想征服世」这种条目，
+                    // 正文还会被切成一句一章。这里只拦明确不该成章的排版行。
+                    if (!isPlausibleChapterTitle(m.value)) continue
                     val chapterStart = m.range.first
                     //获取章节内容
                     val chapterContent = blockContent.substring(seekPos, chapterStart)
                     val chapterLength = chapterContent.toByteArray(charset).size.toLong()
                     val lastStart = toc.lastOrNull()?.start ?: curOffset
-                    if (book.getSplitLongChapter() && curOffset + chapterLength - lastStart > maxLengthWithToc) {
+                    if (autoSplitLongChapter &&
+                            curOffset + chapterLength - lastStart > maxLengthWithToc
+                        ) {
                         // 章节太长：整段（含标题行）交给子章，并把原章从目录里去掉。
                         // 不能保留 end == start 的空壳原章——读它既拿不到正文（会被当成“无内容”），
                         // 又把标题行排除在所有子章之外；整本书只识别出一章时，这个空壳正好是第 0 章，
@@ -331,7 +400,9 @@ class TextFile(private var book: Book) {
                     chapter.isVolume = volumePattern.containsMatchIn(chapter.title)
                 }
                 //章节字数太多进行拆分
-                if (book.getSplitLongChapter() && chapter.end!! - chapter.start!! > maxLengthWithToc) {
+                if (autoSplitLongChapter &&
+                    chapter.end!! - chapter.start!! > maxLengthWithToc
+                ) {
                     // 同上：整段（含标题行）交给子章，不留零长度空壳原章
                     val start = chapter.start!!
                     val end = chapter.end!!
@@ -347,8 +418,9 @@ class TextFile(private var book: Book) {
                 }
             }
         }
-        System.gc()
-        System.runFinalization()
+        // 这里原本是 System.gc() + System.runFinalization()：每解析一次目录就强制一整轮
+        // 全堆 GC 并跑完所有 finalizer。解析本身只产生可回收的临时对象，交给 ART 自己回收即可；
+        // 强制 GC 会让导入 N 本书时排队 N 次停顿，主线程一并被拖住。
         return toc to bookWordCount
     }
 
@@ -416,7 +488,11 @@ class TextFile(private var book: Book) {
                         bookWordCount += content.length
                         lastChapterWordCount = content.length
                         val chapter = BookChapter()
-                        chapter.title = "第${blockPos}章($chapterPos)"
+                        // 无规则拆分（没有分章正则时按字数硬切）的章标题：
+                        // 旧写法「第{块号}章({块内序号})」在只有一章的书上会变成「第1章(1)」，
+                        // 多章时还会出现「第1章(1)、第1章(2)、第1章(3)」这种同号重复。
+                        // 改成按目录里已有条数连续编号：单章就是「第1章」，多章就是「第1章、第2章…」。
+                        chapter.title = "第${toc.size + 1}章"
                         chapter.start = toc.lastOrNull()?.end ?: curOffset
                         chapter.end = chapter.start!! + end - chapterOffset
                         chapter.wordCount = StringUtils.wordCountFormat(content.length)
@@ -440,7 +516,7 @@ class TextFile(private var book: Book) {
             bookWordCount += content.length
             if (bufferStart > 100 || toc.isEmpty()) {
                 val chapter = BookChapter()
-                chapter.title = "第${blockPos}章(${chapterPos})"
+                chapter.title = "第${toc.size + 1}章"
                 chapter.start = toc.lastOrNull()?.end ?: curOffset
                 chapter.end = chapter.start!! + bufferStart
                 chapter.wordCount = StringUtils.wordCountFormat(content.length)

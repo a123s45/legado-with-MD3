@@ -1217,30 +1217,11 @@ open class MainActivity : BaseComposeActivity(), AudioPlay.CallBack {
 
     /**
      * 备份同步
+     *
+     * 本地书库定制：整套 WebDav 功能不参与实际使用，启动时不再探测云端备份、
+     * 也不再弹「是否从 WebDav 恢复」的提示。
      */
-    private fun backupSync() {
-        if (!backupSettingsGateway.currentSettings.autoCheckNewBackup) {
-            return
-        }
-        lifecycleScope.launch {
-            val lastBackupFile = try {
-                withContext(IO) { viewModel.getLatestWebDavBackup() }
-            } catch (error: CancellationException) {
-                throw error
-            } catch (_: Exception) {
-                return@launch
-            } ?: return@launch
-            if (lastBackupFile.lastModify - LocalConfig.lastBackup > DateUtils.MINUTE_IN_MILLIS) {
-                LocalConfig.lastBackup = lastBackupFile.lastModify
-                alert(R.string.restore, R.string.webdav_after_local_restore_confirm) {
-                    cancelButton()
-                    okButton {
-                        viewModel.restoreWebDav(lastBackupFile.name)
-                    }
-                }
-            }
-        }
-    }
+    private fun backupSync() = Unit
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)

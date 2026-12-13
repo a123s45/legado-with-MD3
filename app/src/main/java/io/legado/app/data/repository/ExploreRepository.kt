@@ -12,6 +12,7 @@ import io.legado.app.help.source.exploreKinds
 import io.legado.app.model.webBook.WebBook
 import kotlinx.coroutines.Dispatchers.IO
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 
@@ -31,6 +32,8 @@ class ExploreRepositoryImpl(
 ) : ExploreRepository, ExploreBooksGateway {
 
     override fun getBookshelfItems(): Flow<List<SearchBook>> {
+        // 同 SearchRepository.bookshelfKeys：Room 只保证查询在 IO 上跑，下游 map 在收集端
+        // （主线程）执行，整库书逐本 new SearchBook 会卡住界面。显式切到 IO。
         return appDb.bookDao.flowBookShelf().map { books ->
             books.filterNot { it.isNotShelf }
                 .map {
@@ -44,7 +47,7 @@ class ExploreRepositoryImpl(
                         latestChapterTitle = it.latestChapterTitle
                     )
                 }
-        }
+        }.flowOn(IO)
     }
 
     override fun getExploreGroups(): Flow<List<String>> {

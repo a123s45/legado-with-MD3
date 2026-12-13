@@ -42,11 +42,11 @@ sealed interface BookshelfOverlay {
     data object ImportSheet : BookshelfOverlay
     data object ExportSheet : BookshelfOverlay
     data object ConfigSheet : BookshelfOverlay
-    data object GroupManageSheet : BookshelfOverlay
     data object LogSheet : BookshelfOverlay
     data object GroupMenu : BookshelfOverlay
-    data object GroupSelectSheet : BookshelfOverlay
-    data class GroupEditSheet(val groupId: Long) : BookshelfOverlay
+
+    /** 本地书库定制：批量「移动到文件夹」 */
+    data object FolderSelectSheet : BookshelfOverlay
     data object BatchDownloadConfirmDialog : BookshelfOverlay
     data object DeleteBooksConfirmDialog : BookshelfOverlay
 
@@ -69,7 +69,9 @@ sealed interface BookshelfIntent {
     data object InvertVisibleSelection : BookshelfIntent
     data class ToggleBookSelection(val bookUrl: String) : BookshelfIntent
     data class SetInFolderRoot(val value: Boolean) : BookshelfIntent
-    data class MoveBooksToGroup(val bookUrls: Set<String>, val groupId: Long) : BookshelfIntent
+
+    /** 本地书库定制：批量把书移入书库文件夹（分组体系已下线） */
+    data class MoveBooksToFolder(val bookUrls: Set<String>, val folderId: Long) : BookshelfIntent
     data class DownloadBooks(val bookUrls: Set<String>, val allChapters: Boolean = false) : BookshelfIntent
 
     /** 编辑态批量从书架删除；[deleteOriginal] 只对本地书籍的源文件生效 */

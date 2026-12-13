@@ -36,6 +36,7 @@ import androidx.compose.material.icons.filled.Bookmarks
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
@@ -46,6 +47,8 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Upload
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
@@ -70,11 +73,14 @@ import io.legado.app.R
 import io.legado.app.constant.IntentAction
 import io.legado.app.data.entities.Book
 import io.legado.app.data.entities.BookChapter
+import io.legado.app.data.entities.BookFolder
 import io.legado.app.data.entities.BookSource
+import io.legado.app.data.repository.BookFolderRepository
 import io.legado.app.data.entities.BookSourcePart
 import io.legado.app.domain.usecase.BatchChangeSourcePreviewItem
 import io.legado.app.domain.usecase.BatchChangeSourcePreviewStatus
 import io.legado.app.domain.usecase.ChangeSourceMigrationOptions
+import io.legado.app.domain.usecase.DeleteBooksUseCase
 import io.legado.app.help.book.getExportFileName
 import io.legado.app.help.book.isLocal
 import io.legado.app.help.book.isImage
@@ -84,7 +90,7 @@ import io.legado.app.help.book.tryParesExportFileName
 import io.legado.app.service.ExportBookService
 import io.legado.app.ui.book.changesource.ChangeSourceMigrationOptionsSheet
 import io.legado.app.ui.book.info.ChangeSourceSheet
-import io.legado.app.ui.book.info.GroupSelectSheet
+import io.legado.app.ui.book.info.FolderSelectSheet
 import io.legado.app.ui.theme.ComposeEngine
 import io.legado.app.ui.theme.LegadoTheme
 import io.legado.app.ui.theme.LegadoTheme.composeEngine
@@ -133,6 +139,9 @@ import io.legado.app.utils.toastOnUi
 import io.legado.app.utils.verificationField
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.toImmutableList
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
+import org.koin.compose.koinInject
 import org.koin.androidx.compose.koinViewModel
 import sh.calvin.reorderable.ReorderableItem
 import sh.calvin.reorderable.rememberReorderableLazyListState
@@ -180,8 +189,15 @@ private fun BookshelfManageScreen(
     var showExportFileNameDialog by remember { mutableStateOf(false) }
     var showCharsetDialog by remember { mutableStateOf(false) }
     var showLogSheet by remember { mutableStateOf(false) }
-    var showGroupSelectSheet by remember { mutableStateOf(false) }
     var showDeleteBookConfirmDialog by remember { mutableStateOf(false) }
+    // 本地书库定制：文件夹选择 / 文件夹管理（分组体系已下线）
+    val folderRepo = koinInject<BookFolderRepository>()
+    val folderDeleteUseCase = koinInject<DeleteBooksUseCase>()
+    val folderScope = rememberCoroutineScope()
+    var showFolderSelectSheet by remember { mutableStateOf(false) }
+    var folderSelectTargets by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var showFolderManageSheet by remember { mutableStateOf(false) }
+    var managedFolders by remember { mutableStateOf<List<BookFolder>>(emptyList()) }
     var showCustomExportDialog by remember { mutableStateOf(false) }
     var showBatchSourcePickerSheet by remember { mutableStateOf(false) }
     var pendingBatchSources by remember { mutableStateOf<List<BookSource>>(emptyList()) }
@@ -220,25 +236,30 @@ private fun BookshelfManageScreen(
     val exportFileNameText = stringResource(R.string.export_file_name)
     val resultAnalyzedText = stringResource(R.string.result_analyzed)
     val errorScopeInputText = stringResource(R.string.error_scope_input)
-    val noGroupText = stringResource(R.string.no_group)
+    val unclassifiedFolderText = "未分类"
     val exportFileNameHintText = stringResource(R.string.export_file_name_template_hint)
     val exportFileNameHelpText = stringResource(R.string.export_file_name_template_help)
-    val userGroups = remember(state.groupList) { state.groupList.filter { it.groupId > 0L } }
-
-    val groupNameResolver: (Book) -> String = remember(userGroups, noGroupText) {
-        { book ->
-            if (book.group <= 0L) {
-                noGroupText
-            } else {
-                val groups = userGroups.filter {
-                    (book.group and it.groupId) > 0L
-                }
-                if (groups.isEmpty()) noGroupText
-                else groups.joinToString("、") { it.groupName }
-            }
-        }
+    // 本地书库定制：进入管理页即加载文件夹，用于列表展示与筛选
+    LaunchedEffect(Unit) {
+        managedFolders = runCatching { folderRepo.allFolders() }.getOrDefault(emptyList<BookFolder>())
     }
-    val filteredBooks = remember(state.books, searchKey, isSearchMode, groupNameResolver) {
+    // 书 → 所属文件夹名（跨分组多选、列表展示、搜索都用它，替代已下线的分组名）
+    var bookFolderNames by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+    LaunchedEffect(managedFolders, state.books.size) {
+        if (managedFolders.isEmpty()) {
+            bookFolderNames = emptyMap()
+            return@LaunchedEffect
+        }
+        // 一次算完：旧写法是每个文件夹各查一次 bookUrlsInTree（递归 CTE + 全库 join），
+        // 文件夹一多、书一多就是几十次全表查询，进管理页要愣好几秒。
+        bookFolderNames = runCatching { folderRepo.folderNamesByBook() }
+            .getOrDefault(emptyMap())
+            .mapValues { entry -> entry.value.joinToString("、") }
+    }
+    val folderNameResolver: (Book) -> String = remember(bookFolderNames) {
+        { book -> bookFolderNames[book.bookUrl] ?: unclassifiedFolderText }
+    }
+    val filteredBooks = remember(state.books, searchKey, isSearchMode, folderNameResolver) {
         if (!isSearchMode || searchKey.isBlank()) {
             state.books
         } else {
@@ -247,7 +268,7 @@ private fun BookshelfManageScreen(
                 book.name.contains(key, true) ||
                         book.getRealAuthor().contains(key, true) ||
                         book.originName.contains(key, true) ||
-                        groupNameResolver(book).contains(key, true)
+                        folderNameResolver(book).contains(key, true)
             }
         }
     }
@@ -417,12 +438,11 @@ private fun BookshelfManageScreen(
         },
         FabMenuItem(
             Icons.Default.Bookmarks,
-            stringResource(R.string.move_to_group)
+            "移动到文件夹"
         ) {
             if (selectedBookUrls.isNotEmpty()) {
-                groupPickerCurrentGroupId = resolveSelectionGroupMask()
-                pendingMoveGroupBookUrl = null
-                showGroupSelectSheet = true
+                folderSelectTargets = selectedBookUrls
+                showFolderSelectSheet = true
             }
         },
         FabMenuItem(
@@ -476,31 +496,14 @@ private fun BookshelfManageScreen(
         },
         onClearSelection = clearSelection,
         onSearchQueryChange = { searchKey = it },
-        searchPlaceholder = "筛选书名/作者/书源/分组",
+        searchPlaceholder = "筛选书名/作者/书源/文件夹",
         topBarActions = {
-            if (state.groupList.isNotEmpty()) {
-                // 分组 id 是 Long（位掩码），菜单入口用字符串稳定 ID，边界在这一层转换。
-                val groupChoices = remember(state.groupList) {
-                    state.groupList
-                        .map { AppChoiceOption(id = it.groupId.toString(), label = it.groupName) }
-                        .toImmutableList()
-                }
-                AppChoiceDropdown(
-                    options = groupChoices,
-                    selectedId = state.groupId.toString(),
-                    onSelect = { id ->
-                        viewModel.dispatch(
-                            BookshelfManageScreenIntent.ChangeGroup(id.toLong())
-                        )
-                    },
-                    title = stringResource(R.string.a11y_group_filter),
-                    anchor = AppMenuAnchor.Icon,
-                ) {
-                    AppIcon(
-                        imageVector = AppIcons.Filter,
-                        contentDescription = stringResource(R.string.a11y_group_filter),
-                    )
-                }
+            // 本地书库定制：分组筛选下线，改为「文件夹管理」入口（重命名/删除文件夹）
+            IconButton(onClick = { showFolderManageSheet = true }) {
+                Icon(
+                    imageVector = Icons.Default.Folder,
+                    contentDescription = "文件夹管理",
+                )
             }
         },
         menuGroups = persistentListOf(
@@ -638,7 +641,7 @@ private fun BookshelfManageScreen(
                                     )
                                     AppText(
                                         modifier = Modifier.padding(horizontal = 4.dp),
-                                        text = "${groupNameResolver(book)} | ${book.originName.ifBlank { book.origin }}",
+                                        text = "${folderNameResolver(book)} | ${book.originName.ifBlank { book.origin }}",
                                         style = LegadoTheme.typography.labelSmallEmphasized.copy(color = LegadoTheme.colorScheme.primary)
                                     )
                                     if (exportMsg != null) {
@@ -703,13 +706,12 @@ private fun BookshelfManageScreen(
                                     )
                                     SmallTonalButton(
                                         onClick = {
-                                            pendingMoveGroupBookUrl = book.bookUrl
-                                            groupPickerCurrentGroupId = book.group.coerceAtLeast(0L)
-                                            showGroupSelectSheet = true
+                                            folderSelectTargets = setOf(book.bookUrl)
+                                            showFolderSelectSheet = true
                                         },
                                         modifier = Modifier.weight(1f),
                                         icon = Icons.Default.Bookmarks,
-                                        text = "分组",
+                                        text = "文件夹",
                                         contentColor = LegadoTheme.colorScheme.onSurfaceVariant.copy(
                                             alpha = 0.8f
                                         )
@@ -947,23 +949,7 @@ private fun BookshelfManageScreen(
         content = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 AppText(text = stringResource(R.string.sure_del))
-                if (hasLocalBookInDeleteTarget) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.Start
-                    ) {
-                        Checkbox(
-                            checked = deleteOriginalBookFile,
-                            onCheckedChange = { checked ->
-                                deleteOriginalBookFile = checked
-                            }
-                        )
-                        AppText(
-                            text = stringResource(R.string.delete_book_file),
-                            modifier = Modifier.padding(top = 12.dp)
-                        )
-                    }
-                }
+                // 本地书库定制：删除统一连带本地源文件，不再提供选项
             }
         },
         confirmText = stringResource(android.R.string.ok),
@@ -972,7 +958,7 @@ private fun BookshelfManageScreen(
             viewModel.dispatch(
                 BookshelfManageScreenIntent.DeleteBooks(
                     bookUrls = pendingDeleteBookUrls,
-                    deleteOriginal = deleteOriginalBookFile
+                    deleteOriginal = true
                 )
             )
             pendingDeleteBookUrls = emptySet()
@@ -982,24 +968,46 @@ private fun BookshelfManageScreen(
         onDismiss = { showDeleteBookConfirmDialog = false }
     )
 
-    GroupSelectSheet(
-        show = showGroupSelectSheet,
-        groups = userGroups,
-        currentGroupId = groupPickerCurrentGroupId,
-        onDismissRequest = { showGroupSelectSheet = false },
-        onConfirm = { groupId ->
-            val moveSet = pendingMoveGroupBookUrl?.let { setOf(it) } ?: selectedBookUrls
-            val targetGroupId = groupId.coerceAtLeast(0L)
-            viewModel.dispatch(
-                BookshelfManageScreenIntent.MoveBooksToGroup(
-                    bookUrls = moveSet,
-                    groupId = targetGroupId
-                )
-            )
-            pendingMoveGroupBookUrl = null
-            groupPickerCurrentGroupId = 0L
-            showGroupSelectSheet = false
+    // 本地书库定制：分组选择下线，改为移动到文件夹
+    FolderSelectSheet(
+        show = showFolderSelectSheet,
+        folders = managedFolders,
+        onDismissRequest = { showFolderSelectSheet = false },
+        onConfirm = { folderId ->
+            val moveSet = folderSelectTargets
+            if (moveSet.isNotEmpty()) {
+                folderScope.launch {
+                    runCatching { folderRepo.addBooksToFolder(moveSet.toList(), folderId) }
+                }
+            }
+            folderSelectTargets = emptySet()
+            showFolderSelectSheet = false
             clearSelection()
+        }
+    )
+
+    // 本地书库定制：文件夹管理（重命名 / 删除，删除可选连带删书）
+    FolderManageSheet(
+        show = showFolderManageSheet,
+        folders = managedFolders,
+        onDismissRequest = { showFolderManageSheet = false },
+        onRename = { id, name ->
+            folderScope.launch {
+                runCatching { folderRepo.rename(id, name) }
+                managedFolders = runCatching { folderRepo.allFolders() }.getOrDefault(emptyList<BookFolder>())
+            }
+        },
+        onDelete = { id, deleteBooks ->
+            folderScope.launch {
+                runCatching {
+                    if (deleteBooks) {
+                        val urls = folderRepo.bookUrlsIn(id, includeDescendants = true)
+                        if (urls.isNotEmpty()) folderDeleteUseCase.execute(urls.toSet(), true)
+                    }
+                    folderRepo.delete(id)
+                }
+                managedFolders = runCatching { folderRepo.allFolders() }.getOrDefault(emptyList<BookFolder>())
+            }
         }
     )
 
@@ -1130,16 +1138,6 @@ private fun BookshelfManageScreen(
                                 onCheckedChange = {
                                     viewModel.dispatch(
                                         BookshelfManageScreenIntent.SetExportNoChapterName(!it)
-                                    )
-                                })
-                        }
-                        item {
-                            TinySwitchSettingItem(
-                                title = "导出到WebDav",
-                                checked = state.exportConfig.exportToWebDav,
-                                onCheckedChange = {
-                                    viewModel.dispatch(
-                                        BookshelfManageScreenIntent.SetExportToWebDav(it)
                                     )
                                 })
                         }

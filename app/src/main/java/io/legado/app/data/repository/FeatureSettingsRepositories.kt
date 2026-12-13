@@ -254,11 +254,6 @@ internal fun TranslationSettings.toPrefMap(): Map<String, Any?> = mapOf(
 )
 
 internal fun Preferences.toBackupSettings(): BackupSettings = BackupSettings(
-    webDavUrl = compatDsString(PreferKey.webDavUrl).orEmpty(),
-    webDavAccount = compatDsString(PreferKey.webDavAccount).orEmpty(),
-    webDavPassword = compatDsString(PreferKey.webDavPassword).orEmpty(),
-    webDavDir = compatDsString(PreferKey.webDavDir) ?: "legado",
-    webDavDeviceName = compatDsString(PreferKey.webDavDeviceName).orEmpty(),
     syncBookProgress = compatDsBoolean(PreferKey.syncBookProgress) ?: true,
     syncBookProgressPlus = compatDsBoolean(PreferKey.syncBookProgressPlus) ?: false,
     autoCheckNewBackup = compatDsBoolean(PreferKey.autoCheckNewBackup) ?: true,
@@ -268,11 +263,6 @@ internal fun Preferences.toBackupSettings(): BackupSettings = BackupSettings(
 )
 
 internal fun BackupSettings.toPrefMap(): Map<String, Any?> = mapOf(
-    PreferKey.webDavUrl to webDavUrl,
-    PreferKey.webDavAccount to webDavAccount,
-    PreferKey.webDavPassword to webDavPassword,
-    PreferKey.webDavDir to webDavDir,
-    PreferKey.webDavDeviceName to webDavDeviceName,
     PreferKey.syncBookProgress to syncBookProgress,
     PreferKey.syncBookProgressPlus to syncBookProgressPlus,
     PreferKey.autoCheckNewBackup to autoCheckNewBackup,
@@ -532,7 +522,8 @@ internal fun Preferences.toOtherSettings(): OtherSettings {
     return OtherSettings(
         updateToVariant = compatDsString(PreferKey.updateToVariant) ?: "official_version",
         updateEndpoint = compatDsString(PreferKey.updateEndpoint) ?: "auto",
-        autoCheckUpdateOnStart = compatDsBoolean(PreferKey.autoCheckUpdateOnStart) ?: true,
+        // 本地书库定制：忽略历史偏好，启动一律不检查版本更新（手动检查仍可用）
+        autoCheckUpdateOnStart = false,
         webServiceAutoStart = compatDsBoolean(PreferKey.webServiceAutoStart) ?: false,
         autoRefresh = compatDsBoolean(PreferKey.autoRefresh) ?: false,
         defaultToRead = compatDsBoolean(PreferKey.defaultToRead) ?: false,

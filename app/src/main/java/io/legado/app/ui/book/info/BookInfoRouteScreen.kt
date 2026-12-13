@@ -30,7 +30,6 @@ import io.legado.app.feature.orphanrecovery.OrphanRecoveryHost
 import io.legado.app.feature.orphanrecovery.OrphanRecoveryViewModel
 import org.koin.androidx.compose.koinViewModel
 import io.legado.app.constant.AppLog
-import io.legado.app.data.entities.BookGroup
 import io.legado.app.help.book.isAudio
 import io.legado.app.help.book.isVideo
 import io.legado.app.help.book.shouldOpenMangaReader
@@ -45,7 +44,6 @@ import io.legado.app.utils.openFileUri
 import io.legado.app.utils.sendToClip
 import io.legado.app.utils.takePersistablePermissionSafely
 import io.legado.app.utils.toastOnUi
-import kotlinx.collections.immutable.persistentListOf
 import kotlinx.coroutines.Dispatchers.IO
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
@@ -268,8 +266,6 @@ fun BookInfoRouteScreen(
     // （`route.sharedCoverKey` 就是源卡片登记的那一个），页面自身不再接管返回。
     BookInfoScreen(
         state = uiState,
-        groups = viewModel.allGroups
-            .collectAsStateWithLifecycle(persistentListOf<BookGroup>()).value,
         onIntent = viewModel::onIntent,
         onBack = { onBack() },
         onOpenExplore = { title, url ->

@@ -25,9 +25,6 @@ data class HomeUiState(
     val selectedSourceSetUrl: String? = null,
     val visibleSections: ImmutableSet<HomeDashboardSection> =
         DEFAULT_HOME_DASHBOARD_SECTIONS.toImmutableSet(),
-    val latestBackup: HomeBackupUi? = null,
-    val isBackupLoading: Boolean = true,
-    val isBackupLoadError: Boolean = false,
     val isBackupActionRunning: Boolean = false,
     val activeDialog: HomeDialog? = null,
     val activeSheet: HomeSheet? = null,
@@ -45,12 +42,6 @@ data class HomeRecentBookUi(
     val coverPath: String?,
     val chapterTitle: String?,
     val chapterProgress: Float?,
-)
-
-@Stable
-data class HomeBackupUi(
-    val name: String,
-    val lastModify: Long,
 )
 
 sealed interface HomeIntent {
@@ -73,11 +64,8 @@ sealed interface HomeIntent {
 
     data object RestoreClick : HomeIntent
     data object RestoreFromLocal : HomeIntent
-    data object RestoreFromNetwork : HomeIntent
     data class RestoreLocalFileSelected(val uri: String) : HomeIntent
-    data object ConfirmRestore : HomeIntent
     data object BackupSettingsClick : HomeIntent
-    data object RetryBackupInfo : HomeIntent
     data object DismissDialog : HomeIntent
     data object DismissSheet : HomeIntent
 }
@@ -104,7 +92,6 @@ sealed interface HomeEffect {
 @Stable
 sealed interface HomeDialog {
     data class SetReadingGoal(val currentMinutes: Int) : HomeDialog
-    data class ConfirmRestore(val backupName: String) : HomeDialog
 }
 
 @Stable
@@ -116,6 +103,4 @@ sealed interface HomeSheet {
 
 enum class HomeBackupDestination(val mode: String) {
     Local("local"),
-    WebDav("webdav"),
-    LocalAndWebDav("both"),
 }

@@ -10,7 +10,9 @@ import io.legado.app.domain.model.CacheableBook
 import io.legado.app.domain.model.DeletableBook
 import io.legado.app.domain.repository.BookDomainRepository
 import io.legado.app.help.book.isLocal
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 
 class BookDomainRepositoryImpl(
@@ -20,13 +22,15 @@ class BookDomainRepositoryImpl(
 ) : BookDomainRepository {
 
     override fun flowSeriesCovers(): Flow<Map<String, String>> {
+        // 同上：Room 只保证查询在 IO 执行，下游 map 跑在收集端（主线程），
+        // 系列封面建表必须显式切走。
         return bookSeriesDao.flowAll().map { seriesList ->
             buildMap {
                 seriesList.forEach { series ->
                     series.cover?.takeIf { it.isNotBlank() }?.let { put(series.name, it) }
                 }
             }
-        }
+        }.flowOn(Dispatchers.IO)
     }
 
     private suspend fun getBooks(bookUrls: Set<String>): List<Book> {

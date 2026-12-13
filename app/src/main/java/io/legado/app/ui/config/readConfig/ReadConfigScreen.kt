@@ -423,6 +423,19 @@ fun ReadConfigScreen(
                         )
                     }
 
+                    Setting(ReadSetting.LongChapterSplit) {
+                        SwitchSettingItem(
+                            title = stringResource(ReadSetting.LongChapterSplit.titleRes),
+                            description = stringResource(
+                                R.string.auto_split_long_chapter_summary
+                            ),
+                            checked = settings.autoSplitLongChapter,
+                            onCheckedChange = {
+                                onIntent(ReadConfigIntent.AutoSplitLongChapterChanged(it))
+                            }
+                        )
+                    }
+
                     Setting(ReadSetting.SelectionVibration) {
                         SwitchSettingItem(
                             title = stringResource(ReadSetting.SelectionVibration.titleRes),

@@ -1,4 +1,5 @@
 import java.io.FileInputStream
+import java.security.MessageDigest
 import java.util.Properties
 
 plugins {
@@ -39,6 +40,44 @@ val enableAbiSplits = providers.gradleProperty("enableAbiSplits")
     .map(String::toBoolean)
     .getOrElse(true)
 
+// ---------------------------------------------------------------------------
+// 源码指纹：给每个 APK 印上「它到底由哪份源码编出来」的可校验标记。
+//
+// 为什么需要：之前判断「手机上装的是不是这一轮」靠的是「崩溃日志里的行号 vs 源码行数」，
+// 这个方法根本不成立 —— dex 的调试行号表含内联帧（kotlinc 把被内联函数的行号一并写进
+// 调用方），CoilBookCover.kt 只有 740 行，dex 里却能记到 1148 行。于是「行号超出文件长度」
+// 被误读成「装的不是这份源码」，结论反复摇摆、每次都要重新编译一版去对。
+//
+// 现在的做法：编译期对全部参与编译的源码文件做内容哈希，写进 BuildConfig 并在「关于」页显示；
+// 另由 tools/verify-apk-source.py 对任意 APK 离线复核（dex 中的指纹 vs 指纹清单 vs 源码树）。
+// 指纹只覆盖源码内容、不含时间戳，所以同一份源码两次构建指纹相同，可跨机器严格比对。
+// ---------------------------------------------------------------------------
+val fingerprintExtensions = setOf("kt", "java", "kts", "xml", "json", "pro", "toml", "properties")
+val fingerprintSourceFiles by lazy {
+    val srcDir = file("src")
+    srcDir.walkTopDown()
+        .filter { f ->
+            f.isFile &&
+                f.extension.lowercase() in fingerprintExtensions &&
+                !f.name.endsWith(".bak")
+        }
+        .sortedBy { it.relativeTo(srcDir).invariantSeparatorsPath }
+        .toList()
+}
+
+/** 聚合指纹：所有参与编译的源码文件的「相对路径 + 内容」摘要，取前 16 位十六进制。 */
+val sourceFingerprint: String by lazy {
+    val srcDir = file("src")
+    val md = MessageDigest.getInstance("SHA-256")
+    fingerprintSourceFiles.forEach { f ->
+        md.update(f.relativeTo(srcDir).invariantSeparatorsPath.toByteArray())
+        md.update(0.toByte())
+        md.update(f.readBytes())
+        md.update(0.toByte())
+    }
+    md.digest().take(8).joinToString("") { "%02x".format(it) }
+}
+
 android {
     // Compose 1.13.0-beta01 要求 compileSdk >= 37.1；Miuix 0.9.5-beta01 的 AAR 元数据进一步要求 37.2
     // （android-37.0/37.1 会被 checkAarMetadata 拒绝）。
@@ -65,8 +104,10 @@ android {
         applicationId = "io.legato.kazusa"
         minSdk = 26
         targetSdk = 37
-        versionCode = System.getenv("COMMIT_NUMBER")?.toInt()?.let { 10000 + it } ?: 32640
-        versionName = System.getenv("APP_VERSION_NAME") ?: projectVersionName
+        // 定制版每轮递增：安装后可在「关于」里核对实际装的是哪一轮，
+        // 避免再出现「日志里的行号对不上源码」却无法判断版本的情况。
+        versionCode = System.getenv("COMMIT_NUMBER")?.toInt()?.let { 10000 + it } ?: 32681
+        versionName = System.getenv("APP_VERSION_NAME") ?: (projectVersionName + "-r28")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         buildConfigField("String", "Cronet_Version", "\"${project.findProperty("CronetVersion")}\"")
@@ -75,6 +116,10 @@ android {
             "Cronet_Main_Version",
             "\"${project.findProperty("CronetMainVersion")}\""
         )
+        // 源码指纹：安装后「关于」页显示，可与 tools/verify-apk-source.py 的结果比对，
+        // 一眼确认手机上跑的到底是哪份源码，不再靠行号猜。
+        buildConfigField("String", "SOURCE_FINGERPRINT", "\"$sourceFingerprint\"")
+        buildConfigField("int", "SOURCE_FILE_COUNT", "${fingerprintSourceFiles.size}")
 
         javaCompileOptions {
             annotationProcessorOptions {
@@ -134,8 +179,9 @@ android {
         abi {
             isEnable = enableAbiSplits
             reset()
-            include("armeabi-v7a", "arm64-v8a")
-            isUniversalApk = true
+            // 只出 arm64-v8a：不再生成 armeabi-v7a 与 universal 包。
+            include("arm64-v8a")
+            isUniversalApk = false
         }
     }
 
@@ -379,4 +425,41 @@ dependencies {
 tasks.withType<Test>().configureEach {
     forkEvery = 1
     maxParallelForks = 1
+}
+
+// 逐文件指纹清单：与 APK 一起产出，供 tools/verify-apk-source.py 离线复核。
+// 有了它，「APK 里的指纹对不对」就能追到具体是哪一个文件被改过，而不是只知道「不一样」。
+tasks.register("writeSourceFingerprint") {
+    group = "verification"
+    description = "把当前源码树的逐文件 sha256 清单写到 build/source-fingerprint.json"
+    val srcDir = file("src")
+    val files = fingerprintSourceFiles
+    val fingerprint = sourceFingerprint
+    val outFile = layout.buildDirectory.file("source-fingerprint.json")
+    // 必须声明 inputs：只声明 outputs 时 Gradle 认为"没有输入变化"，
+    // 改完源码重跑也会报 UP-TO-DATE，清单就停在上一次那份——
+    // 曾经真的出现过 APK 指纹对、清单指纹不对的假告警。
+    inputs.files(files)
+    inputs.property("fingerprint", fingerprint)
+    outputs.file(outFile)
+    doLast {
+        val sb = StringBuilder()
+        sb.append("{\n")
+        sb.append("  \"fingerprint\": \"").append(fingerprint).append("\",\n")
+        sb.append("  \"fileCount\": ").append(files.size).append(",\n")
+        sb.append("  \"files\": [\n")
+        files.forEachIndexed { index, f ->
+            val digest = MessageDigest.getInstance("SHA-256").digest(f.readBytes())
+            val hex = digest.joinToString("") { "%02x".format(it) }
+            val rel = f.relativeTo(srcDir).invariantSeparatorsPath
+            sb.append("    {\"path\": \"").append(rel).append("\", \"sha256\": \"").append(hex).append("\"}")
+            if (index != files.lastIndex) sb.append(",")
+            sb.append("\n")
+        }
+        sb.append("  ]\n}\n")
+        val target = outFile.get().asFile
+        target.parentFile.mkdirs()
+        target.writeText(sb.toString())
+        logger.lifecycle("源码指纹 $fingerprint（${files.size} 个文件）→ ${target.absolutePath}")
+    }
 }

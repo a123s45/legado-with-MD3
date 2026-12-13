@@ -49,6 +49,8 @@ enum class ReadSetting(
     SliderVibration("reading.slider_vibration", R.string.enable_slider_vibrator, ReadSettingSection.Other),
     TocSheet("reading.toc_sheet", R.string.use_new_toc_sheet, ReadSettingSection.Other),
     TocSplitLength("reading.toc_split_length", R.string.no_toc_split_length_title, ReadSettingSection.Other),
+    LongChapterSplit("reading.long_chapter_split", R.string.auto_split_long_chapter_title, ReadSettingSection.Other,
+        R.string.auto_split_long_chapter_summary),
     SelectionVibration("reading.selection_vibration", R.string.enable_select_vibrator, ReadSettingSection.Other),
     AutoChangeSource("reading.auto_change_source", R.string.auto_change_source, ReadSettingSection.Other),
     ThemeReminder("reading.theme_reminder", R.string.auto_switch_theme_reminder_title, ReadSettingSection.Other,

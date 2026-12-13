@@ -297,6 +297,21 @@
                 <data android:scheme="yuedu" />
             </intent-filter>
         </activity>
+        <!-- 本地书库定制：文件夹书库 -->
+        <activity
+            android:name=".ui.book.folder.BookFolderActivity"
+            android:configChanges="locale|layoutDirection|uiMode|keyboardHidden|orientation|screenSize|smallestScreenSize|screenLayout" />
+
+        <!-- 本地书库定制：可选内置订阅源 -->
+        <activity
+            android:name=".ui.rss.repo.BuiltinRssSourceActivity"
+            android:configChanges="locale|layoutDirection|uiMode|keyboardHidden|orientation|screenSize|smallestScreenSize|screenLayout" />
+
+        <!-- 本地书库定制：章节方案选择 -->
+        <activity
+            android:name=".ui.book.toc.scheme.TocSchemeActivity"
+            android:configChanges="locale|layoutDirection|uiMode|keyboardHidden|orientation|screenSize|smallestScreenSize|screenLayout" />
+
         <!-- 验证码输入 -->
         <activity
             android:name=".ui.association.VerificationCodeActivity"

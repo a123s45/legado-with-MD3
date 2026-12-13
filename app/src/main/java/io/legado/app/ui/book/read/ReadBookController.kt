@@ -521,6 +521,38 @@ class ReadBookController(
     /** 每章已流出但还没提交的页；批次提交时整章替换。 */
     private val directReaderStreamedPages = mutableMapOf<Int, MutableList<ReaderPage>>()
 
+    /**
+     * [directReaderStreamedPages] 的去重索引。
+     *
+     * 原来靠 `streamed.any { it.id == page.id }` 逐页线性查重：一章 P 页就是 O(P²) 次比较。
+     * 页 id 是 (chapterIndex, pageIndex) 二元组，值语义稳定，用 Set 查重等价且 O(1)。
+     * 清理路径（[clearStreamedReaderChapter] / [clearStreamedReaderChapters] / 批次提交）
+     * 必须同步清这个索引，否则重排时同 id 的新页会被误判成"已经流过"而丢掉。
+     */
+    private val directReaderStreamedPageIds = mutableMapOf<Int, MutableSet<ReaderPageId>>()
+
+    /**
+     * 排版线程已成型、但还没交给主线程处理的页。
+     *
+     * 为什么必须批处理：排版任务在 IO 上按页回调，一章几百页会在几十毫秒内全部到齐。
+     * 原来的实现每页 `launch(Main)` 一次，主线程上每页都要整表合并（O(N) 分配）+
+     * `rebasePageIndex` 全表找当前页 + `chapterPosition`/`locateOrNull` 各自再全表过滤一遍，
+     * 还要按 [ReaderPartialPagePolicy] 决定要不要发窗口——等于把 O(P·N) 的活全压在主线程，
+     * 翻章时实测掉帧 24 秒。合并成一批后，整章只做一次合并、一次窗口发布。
+     */
+    private val pendingStreamedEvents = java.util.concurrent.ConcurrentLinkedQueue<StreamedPageEvent>()
+
+    /** 保证同一时刻只有一个主线程 flush 在跑；排空后若又有新页进来会重新排一次。 */
+    private val streamedFlushScheduled = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    private data class StreamedPageEvent(
+        val generation: Long,
+        val paginationJob: Job,
+        val chapterIndex: Int,
+        val page: ReaderPage,
+        val traceFirstPage: Boolean,
+    )
+
     /** 重新排版自增：过期的流出回调据此丢弃（旧 View 靠取消排版任务做到同一件事）。 */
     private var directReaderStreamGeneration = 0L
 
@@ -754,19 +786,6 @@ class ReadBookController(
             ReaderTapAction.TOGGLE_REPLACE -> viewModel.onIntent(ReadBookIntent.MenuEnableReplace)
             ReaderTapAction.OPEN_CHAPTER_LIST -> viewModel.onIntent(ReadBookIntent.OpenChapterList)
             ReaderTapAction.OPEN_SEARCH -> viewModel.onIntent(ReadBookIntent.OpenSearch(null))
-            ReaderTapAction.SYNC_PROGRESS -> ReadBook.syncProgress(
-                newProgressAction = { progress ->
-                    activity.runOnUiThread {
-                        viewModel.onIntent(ReadBookIntent.SureNewProgress(progress))
-                    }
-                },
-                uploadSuccessAction = {
-                    activity.longToastOnUi(activity.getString(R.string.upload_book_success))
-                },
-                syncSuccessAction = {
-                    activity.longToastOnUi(activity.getString(R.string.sync_book_progress_success))
-                },
-            )
             ReaderTapAction.TOGGLE_READ_ALOUD_PAUSE -> if (BaseReadAloudService.isPlay()) {
                 ReadAloud.pause(activity)
             } else {
@@ -1108,29 +1127,96 @@ class ReadBookController(
         page: ReaderPage,
         traceFirstPage: Boolean = false,
     ) {
-        activity.lifecycleScope.launch(Main) {
-            if (traceFirstPage) ReaderPerfTrace.marker("stream.first-page-main")
-            if (generation != directReaderStreamGeneration) return@launch
-            if (readerChapterPaginationJobs[chapterIndex]?.job !== paginationJob) return@launch
-            if (chapterIndex !in directReaderStreamingChapters) return@launch
-            val streamed = directReaderStreamedPages.getOrPut(chapterIndex) { mutableListOf() }
-            if (streamed.any { it.id == page.id }) return@launch
-            streamed += page
-            // Both lists are sorted by (chapterIndex, pageIndex); linear merge
-            // produces the same order as filterNot().plus().sortedWith() with one
-            // allocation and no sort.
-            replaceDirectReaderPages(mergeStreamedReaderPages(directReaderPages, streamed, chapterIndex))
-            if (shouldPublishStreamedReaderPage(chapterIndex, page)) {
-                // 归因用：标记第一次真正发生的发布（不一定是本章第一页——发布规则要求
-                // "含 durChapterPos 的页成型"，见 shouldPublishStreamedReaderPage）。
-                val firstPublish = !firstStreamedPublishTraced
-                if (firstPublish) {
-                    firstStreamedPublishTraced = true
-                    ReaderPerfTrace.marker("stream.first-publish.begin")
+        // 排版线程（IO）回调：只入队，不碰页表。真正的页表合并与窗口发布交给
+        // [flushStreamedReaderPages]，由它把同一批到齐的页一次性处理完。
+        pendingStreamedEvents.add(
+            StreamedPageEvent(
+                generation = generation,
+                paginationJob = paginationJob,
+                chapterIndex = chapterIndex,
+                page = page,
+                traceFirstPage = traceFirstPage,
+            )
+        )
+        if (streamedFlushScheduled.compareAndSet(false, true)) {
+            activity.lifecycleScope.launch(Main) { flushStreamedReaderPages() }
+        }
+    }
+
+    /**
+     * 主线程：把排版线程攒下的页一次性并入页表并按需发布窗口。
+     *
+     * 与逐页处理的差异只在"做几次"，不在"做什么"：每一页仍然要过同样的作废判定
+     * （generation / 任务身份 / 是否仍在流出），仍然按 [ReaderPartialPagePolicy] 决定
+     * 要不要发窗口；只是页表合并从"每页一次"变成"每批一次"。
+     */
+    private fun flushStreamedReaderPages() {
+        try {
+            while (true) {
+                val batch = mutableListOf<StreamedPageEvent>()
+                while (true) {
+                    val event = pendingStreamedEvents.poll() ?: break
+                    batch += event
                 }
-                publishStreamedReaderWindow(chapterIndex)
-                if (firstPublish) ReaderPerfTrace.marker("stream.first-publish.end")
+                if (batch.isEmpty()) break
+                applyStreamedReaderPageBatch(batch)
             }
+        } finally {
+            streamedFlushScheduled.set(false)
+            // 排空与复位之间可能又来了新页：补一次调度，避免最后一批被漏掉。
+            if (pendingStreamedEvents.isNotEmpty() && streamedFlushScheduled.compareAndSet(false, true)) {
+                activity.lifecycleScope.launch(Main) { flushStreamedReaderPages() }
+            }
+        }
+    }
+
+    private fun applyStreamedReaderPageBatch(batch: List<StreamedPageEvent>) {
+        val touchedChapters = LinkedHashSet<Int>()
+        val acceptedEvents = mutableListOf<StreamedPageEvent>()
+        batch.forEach { event ->
+            if (event.traceFirstPage) ReaderPerfTrace.marker("stream.first-page-main")
+            if (event.generation != directReaderStreamGeneration) return@forEach
+            if (readerChapterPaginationJobs[event.chapterIndex]?.job !== event.paginationJob) return@forEach
+            if (event.chapterIndex !in directReaderStreamingChapters) return@forEach
+            val streamed = directReaderStreamedPages.getOrPut(event.chapterIndex) { mutableListOf() }
+            val seen = directReaderStreamedPageIds.getOrPut(event.chapterIndex) { mutableSetOf() }
+            if (!seen.add(event.page.id)) return@forEach
+            streamed += event.page
+            touchedChapters += event.chapterIndex
+            acceptedEvents += event
+        }
+        if (touchedChapters.isEmpty()) return
+        // 一批只合并一次：按章依次把已流出的页并回页表。
+        var merged = directReaderPages
+        touchedChapters.forEach { chapterIndex ->
+            val streamed = directReaderStreamedPages[chapterIndex] ?: return@forEach
+            merged = mergeStreamedReaderPages(merged, streamed, chapterIndex)
+        }
+        replaceDirectReaderPages(merged)
+        // 窗口发布仍逐页按 [ReaderPartialPagePolicy] 判定（旧 View 三条 upContent 触发条件）：
+        // 任何一页满足条件就发，同章在一批内发过一次就不再重复发。
+        // 注意"已发布"必须在真正发布之后才登记——先登记再判定会把同批里
+        // 后面真正满足条件的页挡掉。
+        // context 缓存的是"当前页"信息，而发布窗口会改 directReaderPageIndex，
+        // 所以每发一次窗口就要重算，不能整批共用一份。
+        var publishContext = streamedPublishContext()
+        val published = mutableSetOf<Int>()
+        acceptedEvents.forEach { event ->
+            if (event.chapterIndex in published) return@forEach
+            if (!shouldPublishStreamedReaderPage(event.chapterIndex, event.page, publishContext)) {
+                return@forEach
+            }
+            published += event.chapterIndex
+            // 归因用：标记第一次真正发生的发布（不一定是本章第一页——发布规则要求
+            // "含 durChapterPos 的页成型"，见 shouldPublishStreamedReaderPage）。
+            val firstPublish = !firstStreamedPublishTraced
+            if (firstPublish) {
+                firstStreamedPublishTraced = true
+                ReaderPerfTrace.marker("stream.first-publish.begin")
+            }
+            publishStreamedReaderWindow(event.chapterIndex)
+            if (firstPublish) ReaderPerfTrace.marker("stream.first-publish.end")
+            publishContext = streamedPublishContext()
         }
     }
 
@@ -1161,24 +1247,52 @@ class ReadBookController(
         return ReaderPageNavigator.containsChapterPosition(page, ReadBook.durChapterPos)
     }
 
-    private fun shouldPublishStreamedReaderPage(chapterIndex: Int, page: ReaderPage): Boolean {
+    private fun shouldPublishStreamedReaderPage(chapterIndex: Int, page: ReaderPage): Boolean =
+        shouldPublishStreamedReaderPage(chapterIndex, page, streamedPublishContext())
+
+    /**
+     * 发布判定里与具体页无关的部分：当前页、当前页在本章内的下标、当前页所属章。
+     *
+     * 单独提出来是因为 [ReaderPageNavigator.chapterPosition] 要整表过滤一遍（O(N)），
+     * 批量处理时每页都重算一次就退化成 O(P·N)。批内算一次即可。
+     */
+    private class StreamedPublishContext(
+        val currentChapterIndex: Int,
+        val currentPageIndexOf: (Int) -> Int,
+    )
+
+    private fun streamedPublishContext(): StreamedPublishContext {
         val currentIndex = directReaderPageIndex
         val current = currentIndex?.let { directReaderPages.getOrNull(it) }
-        val currentPageIndex = if (current != null && current.id.chapterIndex == chapterIndex) {
-            ReaderPageNavigator.chapterPosition(directReaderPages, currentIndex)?.pageIndex ?: 0
-        } else {
-            // 页表里还没有本章的当前页（刚开书/刚跳章）：目标页下标未知，靠
-            // "含 durChapterPos 的页成型"这条兜住，避免先闪首页再跳到目标页。
-            0
-        }
-        return ReaderPartialPagePolicy.shouldPublishPage(
-            chapterOffset = chapterIndex - (current?.id?.chapterIndex ?: ReadBook.durChapterIndex),
-            pageIndex = page.id.pageIndex,
-            currentPageIndex = currentPageIndex,
-            containsReadingPosition = pageCoversReadingPosition(chapterIndex, page),
-            continuousScroll = ReadBook.isScroll,
+        // 只有当前页与被判定页同章时才需要章内下标；否则按"页表里还没有本章当前页"处理。
+        val chapterPositionOfCurrent = currentIndex
+            ?.takeIf { current != null }
+            ?.let { ReaderPageNavigator.chapterPosition(directReaderPages, it) }
+        return StreamedPublishContext(
+            currentChapterIndex = current?.id?.chapterIndex ?: ReadBook.durChapterIndex,
+            currentPageIndexOf = { chapterIndex ->
+                if (current != null && current.id.chapterIndex == chapterIndex) {
+                    chapterPositionOfCurrent?.pageIndex ?: 0
+                } else {
+                    // 页表里还没有本章的当前页（刚开书/刚跳章）：目标页下标未知，靠
+                    // "含 durChapterPos 的页成型"这条兜住，避免先闪首页再跳到目标页。
+                    0
+                }
+            },
         )
     }
+
+    private fun shouldPublishStreamedReaderPage(
+        chapterIndex: Int,
+        page: ReaderPage,
+        context: StreamedPublishContext,
+    ): Boolean = ReaderPartialPagePolicy.shouldPublishPage(
+        chapterOffset = chapterIndex - context.currentChapterIndex,
+        pageIndex = page.id.pageIndex,
+        currentPageIndex = context.currentPageIndexOf(chapterIndex),
+        containsReadingPosition = pageCoversReadingPosition(chapterIndex, page),
+        continuousScroll = ReadBook.isScroll,
+    )
 
     /**
      * 作废逐页流出状态：丢掉还没提交的部分页与"仍在排版"标记。已经整章提交的页保留——
@@ -1191,6 +1305,7 @@ class ReadBookController(
             replaceDirectReaderPages(directReaderPages.filterNot { it.id in partialIds })
         }
         directReaderStreamedPages.keys.removeAll { !keep(it) }
+        directReaderStreamedPageIds.keys.removeAll { !keep(it) }
         directReaderStreamingChapters.removeAll { !keep(it) }
     }
 
@@ -1250,7 +1365,6 @@ class ReadBookController(
         commitManualReaderPage(globalIndex)
         publishDirectReaderWindow(globalIndex)
         pageChanged = true
-        viewModel.startBackupJob()
         return true
     }
 
@@ -1584,6 +1698,7 @@ class ReadBookController(
     private fun clearStreamedReaderChapter(chapterIndex: Int) {
         directReaderStreamingChapters.remove(chapterIndex)
         val dropping = directReaderStreamedPages.remove(chapterIndex) ?: return
+        directReaderStreamedPageIds.remove(chapterIndex)
         val partialIds = dropping.mapTo(mutableSetOf()) { it.id }
         replaceDirectReaderPages(directReaderPages.filterNot { it.id in partialIds })
     }
@@ -1875,6 +1990,7 @@ class ReadBookController(
             // 批次提交即"这一章排完了"（旧 `TextChapter.isCompleted = true`）：撤掉流出态与尾部承接页。
             directReaderStreamingChapters.removeAll(replacementChapterIndexes)
             directReaderStreamedPages.keys.removeAll(replacementChapterIndexes)
+            directReaderStreamedPageIds.keys.removeAll(replacementChapterIndexes)
             // 重排可能改变元素位置与页 endPosition，页上下文缓存全部失效。
             directReaderPageContexts.clear()
             directReaderChapterPageCounts =
@@ -1983,7 +2099,6 @@ class ReadBookController(
         upScreenTimeOut()
         handleEffect(ReadBookEffect.UpTime)
         registerTimeBatteryReceiver()
-        networkChangedListener.onNetworkChanged = viewModel::onNetworkChanged
         networkChangedListener.register()
         readerSessionViewModel.requestRedraw()
     }
@@ -2506,7 +2621,6 @@ class ReadBookController(
         handler.post {
             this.pageChanged = true
             publishReaderPageWindow()
-            viewModel.startBackupJob()
         }
     }
 
@@ -3066,7 +3180,6 @@ class ReadBookController(
         }
         val window = publishDirectReaderWindow(navigation.pageIndex)
         pageChanged = true
-        viewModel.startBackupJob()
         return window
     }
 
@@ -3152,7 +3265,6 @@ class ReadBookController(
                 directReaderPageIndex = targetIndex
                 val window = publishDirectReaderWindow(targetIndex)
                 pageChanged = true
-                viewModel.startBackupJob()
                 return window
             }
         // ReadBook 已把缓存过的邻章输入提为当前，但它的 Canvas 页可能还在后台成形：启动该章
@@ -3172,7 +3284,6 @@ class ReadBookController(
         directReaderPageIndex = placeholderIndex
         val window = publishDirectReaderWindow(placeholderIndex)
         pageChanged = true
-        viewModel.startBackupJob()
         return window
     }
 

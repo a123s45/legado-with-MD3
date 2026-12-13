@@ -315,7 +315,6 @@ data class ReadBookUiState(
     val delRubyTag: Boolean = false,
     val delHTag: Boolean = false,
     val sameTitleRemoved: Boolean = false,
-    val isReadingProgressSyncConfigured: Boolean = false,
     // Content edit
     // 正文编辑域状态见 ContentEditUiState —— 由 ReadContentEditDelegate 独立持有
     val preDownloadNum: Int = 10,
@@ -771,10 +770,8 @@ sealed interface ReadBookIntent {
 
     // Menu actions (moved from Activity)
     data object MenuUpdateToc : ReadBookIntent
-    data object MenuCoverProgress : ReadBookIntent
     data object MenuSameTitleRemoved : ReadBookIntent
     data class MenuImageStyle(val style: String) : ReadBookIntent
-    data object MenuGetProgress : ReadBookIntent
     data object MenuChangeSource : ReadBookIntent
     data object MenuBookChangeSource : ReadBookIntent
     data object MenuChapterChangeSource : ReadBookIntent

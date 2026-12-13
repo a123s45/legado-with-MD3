@@ -24,8 +24,7 @@ enum class HomeDashboardSection(val storageValue: String) {
     TotalReadBooks("total_read_books"),
     TotalReadTime("total_read_time"),
     RecentBooks("recent_books"),
-    DailyGoal("daily_goal"),
-    WebDavBackup("webdav_backup");
+    DailyGoal("daily_goal");
 
     companion object {
         fun fromStorage(value: String): Set<HomeDashboardSection> {

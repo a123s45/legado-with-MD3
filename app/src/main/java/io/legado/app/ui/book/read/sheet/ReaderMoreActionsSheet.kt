@@ -456,14 +456,6 @@ private fun moreActionSpecs(
         "simulated_reading", stringResource(R.string.simulated_reading), Icons.Default.AutoStories,
         onClick = { onIntent(ReadBookIntent.ShowSheet(ReadBookSheet.SimulatedReading)) }),
     MoreActionSpec(
-        "get_progress", stringResource(R.string.get_book_progress), Icons.Default.Sync,
-        applicable = state.inBookshelf && state.isReadingProgressSyncConfigured,
-        onClick = { dispatch(ReadBookIntent.MenuGetProgress) }),
-    MoreActionSpec(
-        "cover_progress", stringResource(R.string.cover_book_progress), Icons.Default.Sync,
-        applicable = state.inBookshelf && state.isReadingProgressSyncConfigured,
-        onClick = { dispatch(ReadBookIntent.MenuCoverProgress) }),
-    MoreActionSpec(
         "bubble_style", stringResource(R.string.bubble_config), Icons.Default.Comment,
         onClick = { onIntent(ReadBookIntent.ShowSheet(ReadBookSheet.BubbleStyle)) }),
     MoreActionSpec(

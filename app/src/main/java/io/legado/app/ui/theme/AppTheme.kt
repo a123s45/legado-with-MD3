@@ -12,7 +12,6 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.movableContentOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
@@ -37,8 +36,16 @@ fun AppTheme(
     applyBackground: Boolean = true,
     content: @Composable () -> Unit
 ) {
+    // 原来这里用 movableContentOf 包住整棵 App 内容树，本意是让 content 在
+    // AppThemePreview / AppThemeActual 两个分支之间切换时保留状态。但这两个分支由
+    // LocalInspectionMode 决定，运行时恒为 false（预览才为 true），切换只发生在
+    // 进出预览时——为此让整棵内容树变成 movable content 不划算：
+    // movable content 释放走 Recomposer.discardUnusedMovableContentState，
+    // 会逐层递归销毁所有 SubcomposeLayout 的 LayoutNode（实测主线程 1257ms，
+    // 栈里是 LayoutNodeSubcompositionsState.disposeCurrentNodes 一层层套下去）。
+    // 改为普通 lambda：content 每次重组本来就是新实例，直接透传即可。
     val currentContent by rememberUpdatedState(content)
-    val themedContent = remember { movableContentOf { currentContent() } }
+    val themedContent: @Composable () -> Unit = remember { { currentContent() } }
     CompositionLocalProvider(LocalAppUiConfiguration provides configuration) {
         if (LocalInspectionMode.current) {
             AppThemePreview(darkTheme, applyBackground, themedContent)

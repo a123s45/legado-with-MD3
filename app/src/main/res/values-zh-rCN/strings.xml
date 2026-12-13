@@ -2067,6 +2067,8 @@
     <string name="use_new_toc_sheet">使用新版目录</string>
     <string name="no_toc_split_length_title">无规则匹配时章节分割字数</string>
     <string name="no_toc_split_length_summary">未匹配到目录规则时每个章节的分割字数（当前 %s 字）</string>
+    <string name="auto_split_long_chapter_title">长章节自动拆分</string>
+    <string name="auto_split_long_chapter_summary">默认关闭。关闭时任何书都不会被强行拆成“第一章(1)/(2)”，哪怕单本书里还勾着“拆分超长章节”；开启后才按每本书自己的设置生效。</string>
     <string name="edit_remark">编辑备注</string>
     <string name="book_remark">书籍备注</string>
     <string name="save_to_local">保存至本地</string>
@@ -4098,4 +4100,14 @@
     <string name="dimensional_bookshelf_book_position">第 %1$d 本，共 %2$d 本</string>
     <string name="dimensional_bookshelf_previous_book">上一本</string>
     <string name="dimensional_bookshelf_next_book">下一本</string>
+    <string name="export_shelf_layout">导出书架布局</string>
+    <string name="export_shelf_layout_summary">导出全部文件夹、书与归属关系，保存文件后可在卸载重装时原样恢复书架</string>
+    <string name="import_shelf_layout">导入书架布局</string>
+    <string name="import_shelf_layout_summary">从布局文件恢复文件夹与书（覆盖当前布局，书文件须仍在原路径）</string>
+    <string name="shelf_layout_exported">书架布局已导出</string>
+    <string name="shelf_layout_imported">书架布局已导入</string>
+    <string name="shelf_layout_export_fail">导出失败
+%s</string>
+    <string name="shelf_layout_import_fail">导入失败
+%s</string>
 </resources>

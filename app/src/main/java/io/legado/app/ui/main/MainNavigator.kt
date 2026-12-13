@@ -199,7 +199,6 @@ object MainNavigator {
             }
 
             MainRouteImportLocal,
-            MainRouteImportRemote,
             is MainRouteCache,
             MainRouteBookCacheManage,
             is MainRouteReadBook,
@@ -599,7 +598,6 @@ object MainNavigator {
             MainRouteConst.ROUTE_SETTINGS_DOWNLOAD_CACHE -> MainRouteSettingsDownloadCache
             MainRouteConst.ROUTE_SETTINGS_TRANSLATION -> MainRouteSettingsTranslation
             MainRouteConst.ROUTE_IMPORT_LOCAL -> MainRouteImportLocal
-            MainRouteConst.ROUTE_IMPORT_REMOTE -> MainRouteImportRemote
             MainRouteConst.ROUTE_CACHE -> MainRouteCache(
                 intent?.getLongExtra(
                     MainIntent.EXTRA_CACHE_GROUP_ID,

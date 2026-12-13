@@ -43,15 +43,4 @@ data class Server(
         return JSONObject(json)
     }
 
-    fun getWebDavConfig(): WebDavConfig? {
-        return if (type == TYPE.WEBDAV) GSON.fromJsonObject<WebDavConfig>(config).getOrNull() else null
-    }
-
-    @Parcelize
-    data class WebDavConfig(
-        var url: String,
-        var username: String,
-        var password: String
-    ) : Parcelable
-
 }

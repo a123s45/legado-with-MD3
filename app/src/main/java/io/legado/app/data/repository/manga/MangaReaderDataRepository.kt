@@ -15,8 +15,6 @@ import io.legado.app.domain.model.manga.MangaBookState
 import io.legado.app.domain.model.manga.MangaChapterContent
 import io.legado.app.domain.model.manga.MangaProgressState
 import io.legado.app.domain.model.manga.OpenedMangaBook
-import io.legado.app.domain.usecase.GetReadingProgressUseCase
-import io.legado.app.domain.usecase.UploadReadingProgressUseCase
 import io.legado.app.exception.NoStackTraceException
 import io.legado.app.help.book.BookHelp
 import io.legado.app.help.book.isLocal
@@ -39,8 +37,6 @@ import kotlinx.coroutines.flow.map
 class MangaReaderDataRepository(
     private val application: Application,
     private val database: AppDatabase,
-    private val getReadingProgressUseCase: GetReadingProgressUseCase,
-    private val uploadReadingProgressUseCase: UploadReadingProgressUseCase,
     private val backupSettingsGateway: BackupSettingsGateway,
     private val readRecordRepository: ReadRecordRepository,
     private val bookCacheDownloadGateway: BookCacheDownloadGateway,
@@ -123,7 +119,7 @@ class MangaReaderDataRepository(
             book.simulatedTotalChapterNum()
         } else chapterCount
         val safeChapter = book.durChapterIndex.coerceIn(0, (simulatedCount - 1).coerceAtLeast(0))
-        val newerProgress = if (!chapterChanged) findNewerProgress(book) else null
+        val newerProgress: MangaProgressState? = null
         return OpenedMangaBook(
             book = MangaBookState(
                 bookUrl = book.bookUrl,
@@ -213,58 +209,11 @@ class MangaReaderDataRepository(
                 )
             )
         }
-        if (backupSettingsGateway.currentSettings.syncBookProgressPlus) {
-            uploadReadingProgressUseCase.execute(book.toProgressState())
-        }
         if (inBookshelf && !BuildConfig.DEBUG) Backup.autoBack(application)
     }
 
     override suspend fun syncProgress(bookUrl: String): MangaProgressState? {
-        if (!backupSettingsGateway.currentSettings.syncBookProgressPlus) return null
-        val book = database.bookDao.getBook(bookUrl) ?: return null
-        return syncOrUpload(book)
+        return null
     }
 
-    private suspend fun findNewerProgress(book: Book): MangaProgressState? {
-        if (!backupSettingsGateway.currentSettings.syncBookProgress) return null
-        return syncOrUpload(book)
-    }
-
-    private suspend fun syncOrUpload(book: Book): MangaProgressState? {
-        val newer = compareProgress(
-            book,
-            getReadingProgressUseCase.execute(book.name, book.author),
-        )
-        if (newer == null) uploadReadingProgressUseCase.execute(book.toProgressState())
-        return newer
-    }
-
-    private fun compareProgress(
-        book: Book,
-        progress: io.legado.app.domain.model.ReadingProgress?,
-    ): MangaProgressState? {
-        progress ?: return null
-        val remoteIsNewer = progress.durChapterIndex > book.durChapterIndex ||
-            progress.durChapterIndex == book.durChapterIndex &&
-            progress.durChapterPos > book.durChapterPos
-        return progress.takeIf { remoteIsNewer }?.let {
-            MangaProgressState(
-                bookName = it.name,
-                bookAuthor = it.author,
-                chapterIndex = it.durChapterIndex,
-                pageIndex = it.durChapterPos,
-                chapterTitle = it.durChapterTitle,
-                updatedAt = it.durChapterTime,
-            )
-        }
-    }
-
-    private fun Book.toProgressState() = io.legado.app.domain.model.ReadingProgress(
-        name = name,
-        author = author,
-        durChapterIndex = durChapterIndex,
-        durChapterPos = durChapterPos,
-        durChapterTime = durChapterTime,
-        durChapterTitle = durChapterTitle,
-    )
 }

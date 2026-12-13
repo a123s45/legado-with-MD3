@@ -133,6 +133,9 @@ private fun ReadConfigIntent.toSettingsTransform(): (ReadSettings) -> ReadSettin
     is ReadConfigIntent.MaxLengthWithNoTocChanged -> {
         settings -> settings.copy(maxLengthWithNoToc = value.coerceIn(3000, 100000))
     }
+    is ReadConfigIntent.AutoSplitLongChapterChanged -> {
+        settings -> settings.copy(autoSplitLongChapter = value)
+    }
     is ReadConfigIntent.SelectVibratorChanged -> { settings -> settings.copy(selectVibrator = value) }
     is ReadConfigIntent.AutoChangeSourceChanged -> { settings -> settings.copy(autoChangeSource = value) }
     is ReadConfigIntent.AutoSuggestDayNightChanged -> { settings -> settings.copy(autoSuggestDayNight = value) }
@@ -204,6 +207,7 @@ private fun ReadSettings.toUiState(
         sliderVibrator = sliderVibrator,
         useNewTocSheet = useNewTocSheet,
         maxLengthWithNoToc = maxLengthWithNoToc,
+        autoSplitLongChapter = autoSplitLongChapter,
         selectVibrator = selectVibrator,
         autoChangeSource = autoChangeSource,
         autoSuggestDayNight = autoSuggestDayNight,

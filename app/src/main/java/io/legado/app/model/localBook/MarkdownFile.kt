@@ -4,6 +4,7 @@ import android.net.Uri
 import android.provider.DocumentsContract
 import io.legado.app.data.entities.Book
 import io.legado.app.data.entities.BookChapter
+import io.legado.app.domain.gateway.ReadSettingsGateway
 import io.legado.app.exception.EmptyFileException
 import io.legado.app.feature.reader.core.source.ReaderLocalPresentation
 import io.legado.app.feature.reader.platform.ReaderLocalPresentationResolver
@@ -12,6 +13,7 @@ import io.legado.app.help.book.upKind
 import io.legado.app.utils.EncodingDetect
 import io.legado.app.utils.MD5Utils
 import io.legado.app.utils.StringUtils
+import org.koin.core.context.GlobalContext
 import splitties.init.appCtx
 import java.io.File
 import java.io.FileNotFoundException
@@ -30,6 +32,10 @@ import java.nio.charset.Charset
  * 全文没有任何一二级标题时作为「全文」章，超长时同样按空行切块，避免整章读入。
  */
 class MarkdownFile(private var book: Book) {
+
+    /** 全局长章节自动拆分总开关（默认关闭），与 TextFile 同一口径。 */
+    private val readSettingsGateway get() = GlobalContext.get().get<ReadSettingsGateway>()
+
 
     companion object {
         //换行单元随编码变化：UTF-16 的换行是双字节，单字节 0x0A 切分会把尾字节留给下一行
@@ -321,7 +327,8 @@ class MarkdownFile(private var book: Book) {
     internal fun scan(openStream: () -> InputStream): ArrayList<ScanChapter> {
         val ranges = ArrayList<ScanChapter>()
         val prefixRanges = ArrayList<ScanChapter>()
-        val splitLong = book.getSplitLongChapter()
+        val splitLong = book.getSplitLongChapter() &&
+            readSettingsGateway.currentSettings.autoSplitLongChapter
         var inFence = false
         var fenceChar = '`'
         var cur: ScanChapter? = null

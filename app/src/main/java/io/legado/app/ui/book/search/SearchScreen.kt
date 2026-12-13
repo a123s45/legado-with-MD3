@@ -5,6 +5,8 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,6 +22,7 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.FormatListBulleted
 import androidx.compose.material.icons.filled.Book
@@ -45,6 +48,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
@@ -435,6 +439,7 @@ fun SearchScreen(
                         onClearHistory = {
                             onIntent(SearchIntent.SetClearHistoryDialogVisible(true))
                         },
+                        onToggleLocalOnly = { onIntent(SearchIntent.SetLocalOnly(it)) },
                         modifier = Modifier.fillMaxSize(),
                     )
                 } else {
@@ -967,6 +972,7 @@ private fun SearchSuggestionPanel(
     onDeleteHistory: (SearchKeyword) -> Unit,
     onOpenBook: (BookShelfItem) -> Unit,
     onClearHistory: () -> Unit,
+    onToggleLocalOnly: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     // 私密且未获准的书不进搜索提示：这一块没有封面可供模糊，"空文本"会留下一个没有意义的
@@ -1023,12 +1029,20 @@ private fun SearchSuggestionPanel(
                     )
                 }
 
-                if (state.history.isNotEmpty()) {
-                    SmallPlainButton(
-                        onClick = onClearHistory,
-                        text = stringResource(R.string.clear_all),
-                        icon = Icons.Default.Close
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    // 本地书库定制：本地 / 网络 搜索范围开关，紧贴「搜索历史」标题
+                    SearchScopeSwitch(
+                        localOnly = state.localOnly,
+                        onToggle = onToggleLocalOnly,
                     )
+                    if (state.history.isNotEmpty()) {
+                        Spacer(modifier = Modifier.width(4.dp))
+                        SmallPlainButton(
+                            onClick = onClearHistory,
+                            text = stringResource(R.string.clear_all),
+                            icon = Icons.Default.Close
+                        )
+                    }
                 }
             }
         }
@@ -1215,5 +1229,63 @@ private fun ExpandedSourceSheet(
                 }
             }
         }
+    }
+}
+
+/**
+ * 本地书库定制：搜索范围开关（本地书库 / 网络书源）。
+ *
+ * 放在「搜索历史」标题行右侧，一眼可见、一点即切。
+ */
+@Composable
+private fun SearchScopeSwitch(
+    localOnly: Boolean,
+    onToggle: (Boolean) -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(50))
+            .background(LegadoTheme.colorScheme.surfaceContainerHigh)
+            .padding(2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        ScopeChip(
+            text = "本地",
+            selected = localOnly,
+            onClick = { onToggle(true) },
+        )
+        ScopeChip(
+            text = "网络",
+            selected = !localOnly,
+            onClick = { onToggle(false) },
+        )
+    }
+}
+
+@Composable
+private fun ScopeChip(
+    text: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(50))
+            .background(
+                if (selected) LegadoTheme.colorScheme.primary else androidx.compose.ui.graphics.Color.Transparent
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 4.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        AppText(
+            text = text,
+            style = LegadoTheme.typography.labelMedium,
+            color = if (selected) {
+                LegadoTheme.colorScheme.onPrimary
+            } else {
+                LegadoTheme.colorScheme.onSurfaceVariant
+            },
+        )
     }
 }

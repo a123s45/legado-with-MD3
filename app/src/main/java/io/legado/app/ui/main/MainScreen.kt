@@ -189,7 +189,6 @@ fun MainScreen(
     onNavigateToChat: () -> Unit,
     onNavigateToSearch: (String?) -> Unit,
     onNavigateToScopedSearch: (String) -> Unit,
-    onNavigateToRemoteImport: () -> Unit,
     onNavigateToLocalImport: () -> Unit,
     onNavigateToCache: (Long) -> Unit,
     onNavigateToBookCacheManage: () -> Unit,
@@ -470,49 +469,18 @@ fun MainScreen(
                 ) {
                     destinations.forEachIndexed { index, destination ->
                         val selected = pagerState.targetPage == index
-                        var showGroupMenu by remember { mutableStateOf(false) }
-                        val haptic = LocalHapticFeedback.current
                         val destinationLabel = stringResource(destination.labelId)
                         Box {
                             // 标签文本由 MiuixNavigationRailItem 自行渲染并随合并语义读出；
                             // 这里再写 contentDescription 会让 TalkBack 把同一名称念两遍。
                             MiuixNavigationRailItem(
                                 modifier = Modifier.semantics(mergeDescendants = true) {}
-                                    .then(
-                                        if (destination == MainDestination.Bookshelf) {
-                                            Modifier.combinedClickable(
-                                                interactionSource = remember { MutableInteractionSource() },
-                                                indication = null,
-                                                onClick = {
-                                                    handleMainDestinationClick(
-                                                        index,
-                                                        destination
-                                                    )
-                                                },
-                                                onLongClick = {
-                                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                    showGroupMenu = true
-                                                }
-                                            )
-                                        } else Modifier
-                                    ),
+                                    ,
                                 selected = selected,
                                 onClick = { handleMainDestinationClick(index, destination) },
                                 icon = AppIcons.mainDestination(destination, selected),
                                 label = destinationLabel,
                             )
-                            if (destination == MainDestination.Bookshelf && showGroupMenu) {
-                                BookshelfRailGroupMenuRoute(
-                                    scope = coroutineScope,
-                                    modifier = Modifier.matchParentSize(),
-                                    onDismissRequest = { showGroupMenu = false },
-                                    onBeforeSelectGroup = {
-                                        if (pagerState.currentPage != index) {
-                                            pagerState.scrollToPage(index)
-                                        }
-                                    }
-                                )
-                            }
                         }
                     }
                 }
@@ -599,8 +567,6 @@ fun MainScreen(
             ) {
                 destinations.forEachIndexed { index, destination ->
                     val selected = pagerState.targetPage == index
-                    var showGroupMenu by remember { mutableStateOf(false) }
-                    val haptic = LocalHapticFeedback.current
                     val destinationLabel = stringResource(destination.labelId)
                     val railExpanded = navState.targetValue == WideNavigationRailValue.Expanded
                     val eInkOutlineColor = LegadoTheme.colorScheme.onSurface
@@ -645,32 +611,10 @@ fun MainScreen(
                                     selected = selected,
                                     customIconPath = mainUiState.customIconPath(destination),
                                     modifier = if (destination == MainDestination.Bookshelf) {
-                                        Modifier.combinedClickable(
-                                            interactionSource = remember { MutableInteractionSource() },
-                                            indication = null,
-                                            onClick = {
-                                                handleMainDestinationClick(index, destination)
-                                            },
-                                            onLongClick = {
-                                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                showGroupMenu = true
-                                            }
-                                        )
+                                        Modifier
                                     } else Modifier
                                 )
 
-                                if (destination == MainDestination.Bookshelf && showGroupMenu) {
-                                    BookshelfRailGroupMenuRoute(
-                                        scope = coroutineScope,
-                                        modifier = Modifier.matchParentSize(),
-                                        onDismissRequest = { showGroupMenu = false },
-                                        onBeforeSelectGroup = {
-                                            if (pagerState.currentPage != index) {
-                                                pagerState.scrollToPage(index)
-                                            }
-                                        }
-                                    )
-                                }
                             }
                         },
                         label = if (labelVisibilityMode != "unlabeled") {
@@ -788,7 +732,14 @@ fun MainScreen(
                                 }
                             ),
                         userScrollEnabled = true,
-                        beyondViewportPageCount = 4
+                        // 定制：原版是 4，等于让 pager 把全部 5 个页签常驻在组合里。
+                        // 原版每页都很轻所以无感；本地书库版把书架首页改成「文件夹 +
+                        // 全部未归类书」、首页加了堆叠封面之后，这 5 页同时活着就是
+                        // 5 份 LazyGrid/LazyList 每帧一起 measure+place。
+                        // 日志里 RssScreen、ExploreSourceHeader、RecentStackedCover、
+                        // 书架 LazyGrid 在同一帧各自采样 0.7-2.8s，正是这个原因。
+                        // 降到 1：只保留当前页与左右各一页，滑动不至于露白。
+                        beyondViewportPageCount = 1
                     ) { page ->
                         val destination = destinations.getOrNull(page) ?: return@HorizontalPager
                         val pageLifecycleOwner = rememberMainPageLifecycleOwner(
@@ -852,7 +803,6 @@ fun MainScreen(
                                     )
                                 },
                                 onNavigateToSearch = { query -> onNavigateToSearch(query) },
-                                onNavigateToRemoteImport = onNavigateToRemoteImport,
                                 onNavigateToLocalImport = onNavigateToLocalImport,
                                 onNavigateToCache = onNavigateToCache,
                                 onNavigateToSettings = onOpenSettings,

@@ -79,6 +79,7 @@ object ReadConfig {
     val sliderVibrator get() = read.sliderVibrator
     val useNewTocSheet get() = read.useNewTocSheet
     val maxLengthWithNoToc get() = read.maxLengthWithNoToc
+    val autoSplitLongChapter get() = read.autoSplitLongChapter
     val selectVibrator get() = read.selectVibrator
 
     val speechRatePlay get() = if (aloud.ttsFollowSys) 5 else aloud.ttsSpeechRate

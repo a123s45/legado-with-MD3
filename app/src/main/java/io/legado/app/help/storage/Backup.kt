@@ -11,7 +11,6 @@ import io.legado.app.data.appDb
 import io.legado.app.domain.gateway.BackupSettingsGateway
 import io.legado.app.domain.gateway.ReadStyleGateway
 import io.legado.app.exception.NoStackTraceException
-import io.legado.app.help.AppWebDav
 import io.legado.app.help.DirectLinkUpload
 import io.legado.app.help.book.isLocal
 import io.legado.app.help.config.AppConfigStore
@@ -110,12 +109,7 @@ object Backup {
     private fun getNowZipFileName(): String {
         val backupDate = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault())
             .format(Date(System.currentTimeMillis()))
-        val deviceName = backupSettingsGateway.currentSettings.webDavDeviceName
-        return if (deviceName.isNotBlank()) {
-            "backup${backupDate}-${deviceName}.zip"
-        } else {
-            "backup${backupDate}.zip"
-        }.normalizeFileName()
+        return "backup${backupDate}.zip".normalizeFileName()
     }
 
     private fun shouldBackup(): Boolean {
@@ -129,11 +123,7 @@ object Backup {
                 BackupRestoreLock.withLock {
                     if (shouldBackup()) {
                         val backupZipFileName = getNowZipFileName()
-                        if (!AppWebDav.hasBackUp(backupZipFileName)) {
-                            backup(context, backupSettingsGateway.currentSettings.backupPath)
-                        } else {
-                            LocalConfig.lastBackup = System.currentTimeMillis()
-                        }
+                        backup(context, backupSettingsGateway.currentSettings.backupPath)
                     }
                 }
             }.onError {
@@ -299,9 +289,7 @@ object Backup {
                 )
                 && BackupConfig.keyIsNotIgnore(key, true)
             ) {
-                val finalValue = if (key == PreferKey.webDavPassword) {
-                    aes.runCatching { encryptBase64(value.toString()) }.getOrDefault(value.toString())
-                } else value
+                val finalValue = value
 
                 when (finalValue) {
                     is String -> xmlBuilder.append("    <string name=\"$key\">${finalValue.replace("&", "&amp;").replace("<", "&lt;")}</string>\n")
@@ -348,26 +336,10 @@ object Backup {
                     }
                 }
             }
-            if (mode == "both" || mode == "webdav") {
-                try {
-                    AppWebDav.backUpWebDav(zipFileName)
-                } catch (e: Exception) {
-                    AppLog.put("上传备份至webdav失败\n$e", e)
-                }
-            }
         }
         FileUtils.delete(backupPath)
         FileUtils.delete(zipFilePath)
         currentCoroutineContext().ensureActive()
-        readStyleGateway.allBackgroundImagePaths().map {
-            if (it.contains(File.separator)) {
-                File(it)
-            } else {
-                appCtx.externalFiles.getFile("bg", it)
-            }
-        }.let {
-            AppWebDav.upBgs(it.toTypedArray())
-        }
     }
 
     /**

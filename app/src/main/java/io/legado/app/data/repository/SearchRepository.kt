@@ -12,6 +12,7 @@ import io.legado.app.ui.main.bookshelf.BookShelfItem
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 
@@ -49,11 +50,15 @@ class SearchRepositoryImpl(
     override val enabledGroups: Flow<List<String>> = appDb.bookSourceDao.flowEnabledGroups()
     override val enabledSources: Flow<List<BookSourcePart>> = appDb.bookSourceDao.flowEnabled()
 
+    // flowOn 必须加：Room 的 createFlow 只保证**查询**在 Room 的查询执行器上跑，
+    // 下游的 map/filter/toSet 是在**收集端**的上下文里执行的。SearchViewModel 和
+    // HomepageViewModel 都在主线程 collect，于是「整库书 → Set<BookShelfKey>」的
+    // 映射 + 哈希建表就落在主线程上（实测一次 755ms，String.hashCode 占满栈顶）。
     override val bookshelfKeys: Flow<Set<BookShelfKey>> = appDb.bookDao.flowBookShelf().map { books ->
         books.filterNot { it.isNotShelf }
             .map { book -> BookShelfKey(book.name, book.author, book.bookUrl) }
             .toSet()
-    }
+    }.flowOn(Dispatchers.IO)
 
     override fun searchBookshelf(query: String): Flow<List<BookShelfItem>> {
         val keyword = query.trim()

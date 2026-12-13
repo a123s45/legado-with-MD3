@@ -17,6 +17,7 @@ import io.legado.app.domain.gateway.DownloadCacheSettingsGateway
 import io.legado.app.domain.model.BookSearchScope
 import io.legado.app.domain.usecase.CoverAlbumUseCase
 import io.legado.app.model.webBook.WebBook
+import io.legado.app.utils.CoverImageStore
 import io.legado.app.utils.FileUtils
 import io.legado.app.utils.MD5Utils
 import io.legado.app.utils.externalFiles
@@ -167,17 +168,14 @@ class ChangeCoverViewModel(
         }
     }
 
-    private fun copyAlbumCover(sourcePath: String): String {
-        val source = File(sourcePath)
-        val coversDir = FileUtils.createFolderIfNotExist(context.externalFiles, "covers")
-        val suffix = source.extension.takeIf { it.matches(Regex("[a-zA-Z0-9]{1,8}")) } ?: "jpg"
-        val md5 = source.inputStream().use { MD5Utils.md5Encode(it) }
-        val target = File(coversDir, "$md5.$suffix")
-        if (!target.exists()) {
-            source.copyTo(target, overwrite = true)
-        }
-        return target.absolutePath
-    }
+    /**
+     * 图集图片 → 书籍封面。
+     *
+     * 旧实现是 `File.copyTo` 原样搬运：图集里放的是 4000×6000 的原图，搬出来当封面的
+     * 还是十几 MB，书架每画一次就要整张读一遍。现在统一走 [CoverImageStore] 的限边长重编码。
+     */
+    private suspend fun copyAlbumCover(sourcePath: String): String? =
+        CoverImageStore.saveFromPath(context, sourcePath)
 
     private fun emitOptions() {
         val default = CoverOption(

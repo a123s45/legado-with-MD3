@@ -155,9 +155,6 @@ data object MainRouteSettingsTranslation : MainRoute
 data object MainRouteImportLocal : MainRoute
 
 @Serializable
-data object MainRouteImportRemote : MainRoute
-
-@Serializable
 data object MainRouteReadRecord : MainRoute
 
 @Serializable
@@ -400,7 +397,6 @@ object MainRouteConst {
     const val ROUTE_SETTINGS_DOWNLOAD_CACHE = "settings/download_cache"
     const val ROUTE_SETTINGS_TRANSLATION = "settings/translation"
     const val ROUTE_IMPORT_LOCAL = "import/local"
-    const val ROUTE_IMPORT_REMOTE = "import/remote"
     const val ROUTE_CACHE = "cache"
     const val ROUTE_BOOK_CACHE_MANAGE = "book/cache/manage"
     const val ROUTE_READ_BOOK = "book/read"

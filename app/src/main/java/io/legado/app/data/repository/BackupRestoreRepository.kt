@@ -4,6 +4,7 @@ import androidx.core.net.toUri
 import io.legado.app.domain.gateway.BackupRestoreGateway
 import io.legado.app.help.storage.Backup
 import io.legado.app.help.storage.Restore
+import io.legado.app.help.storage.ShelfLayoutBackup
 import kotlinx.coroutines.Dispatchers.IO
 import kotlinx.coroutines.withContext
 import splitties.init.appCtx
@@ -19,6 +20,19 @@ class BackupRestoreRepository : BackupRestoreGateway {
     override suspend fun restoreLocal(uri: String) {
         withContext(IO) {
             Restore.restore(appCtx, uri.toUri())
+        }
+    }
+
+
+    override suspend fun exportShelfLayout(uri: String) {
+        withContext(IO) {
+            ShelfLayoutBackup.exportToUri(uri.toUri())
+        }
+    }
+
+    override suspend fun importShelfLayout(uri: String) {
+        withContext(IO) {
+            ShelfLayoutBackup.importFromUri(uri.toUri())
         }
     }
 }

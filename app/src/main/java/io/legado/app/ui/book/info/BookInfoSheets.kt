@@ -54,7 +54,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.legado.app.R
 import io.legado.app.data.entities.Book
 import io.legado.app.data.entities.BookChapter
-import io.legado.app.data.entities.BookGroup
+import io.legado.app.data.entities.BookFolder
 import io.legado.app.data.entities.BookSource
 import io.legado.app.data.entities.BookSourcePart
 import io.legado.app.domain.model.BookSearchScope
@@ -62,7 +62,6 @@ import io.legado.app.domain.usecase.ChangeSourceMigrationOptions
 import io.legado.app.ui.book.changecover.ChangeCoverIntent
 import io.legado.app.ui.book.changecover.ChangeCoverViewModel
 import io.legado.app.ui.book.changecover.CoverOption
-import io.legado.app.ui.book.group.GroupEditSheet
 import io.legado.app.ui.book.search.ScopeSelectSheet
 import io.legado.app.ui.theme.LegadoTheme
 import io.legado.app.ui.widget.components.modalBottomSheet.SheetAction
@@ -119,84 +118,66 @@ fun WebFileSheet(
     }
 }
 
+
+/**
+ * 本地书库定制：文件夹选择 Sheet（替代分组选择）。
+ * 单选一个书库文件夹，点右上角确定后把书移入。批量移动同样复用。
+ */
 @Composable
-fun GroupSelectSheet(
+fun FolderSelectSheet(
     show: Boolean,
-    groups: List<BookGroup>,
-    currentGroupId: Long,
+    folders: List<BookFolder>,
     onDismissRequest: () -> Unit,
     onConfirm: (Long) -> Unit,
+    title: String = "移动到文件夹",
 ) {
-    var selectedGroupId by remember(currentGroupId, show) { mutableLongStateOf(currentGroupId) }
-    var editingGroup by remember(show) { mutableStateOf<BookGroup?>(null) }
-    var showAddGroup by remember(show) { mutableStateOf(false) }
-
+    var selectedId by remember(show) { mutableLongStateOf(0L) }
     AppModalBottomSheet(
         show = show,
         onDismissRequest = onDismissRequest,
-        title = stringResource(R.string.group_select),
-        startSheetAction = SheetAction(
-            onClick = { showAddGroup = true },
-            icon = Icons.Default.Add,
-            contentDescription = stringResource(R.string.group_add),
-        ),
+        title = title,
         endSheetAction = SheetAction(
-            onClick = { onConfirm(selectedGroupId) },
+            onClick = { if (selectedId != 0L) onConfirm(selectedId) },
             icon = Icons.Default.Check,
             contentDescription = stringResource(R.string.confirm),
         ),
     ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
+        if (folders.isEmpty()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(24.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                AppText(
+                    text = "还没有文件夹，先去「我的书库」新建一个",
+                    style = LegadoTheme.typography.bodyMedium,
+                )
+            }
+        } else {
             LazyColumn(
                 modifier = Modifier.heightIn(max = 560.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                items(groups, key = { it.groupId }) { group ->
-                    val isSelected = (selectedGroupId and group.groupId) != 0L
+                items(folders, key = { it.id }) { folder ->
+                    val isSelected = selectedId == folder.id
                     SelectionItemCard(
-                        title = group.groupName,
+                        title = folder.name,
                         isSelected = isSelected,
-                        onToggleSelection = {
-                            selectedGroupId = if (isSelected) {
-                                selectedGroupId - group.groupId
-                            } else {
-                                selectedGroupId + group.groupId
-                            }
-                        },
+                        onToggleSelection = { selectedId = folder.id },
                         leadingContent = {
                             AppCheckbox(
                                 checked = isSelected,
-                                onCheckedChange = {
-                                    selectedGroupId = if (it) {
-                                        selectedGroupId + group.groupId
-                                    } else {
-                                        selectedGroupId - group.groupId
-                                    }
-                                }
+                                onCheckedChange = { if (it) selectedId = folder.id },
                             )
                         },
-                        trailingAction = {
-                            SmallPlainButton(
-                                onClick = { editingGroup = group },
-                                icon = Icons.Default.Edit,
-                                contentDescription = stringResource(R.string.edit)
-                            )
-                        },
-                        containerColor = LegadoTheme.colorScheme.surfaceContainerLow
+                        containerColor = LegadoTheme.colorScheme.surfaceContainerLow,
                     )
                 }
             }
             Spacer(modifier = Modifier.height(12.dp))
         }
     }
-    GroupEditSheet(
-        show = showAddGroup || editingGroup != null,
-        group = editingGroup,
-        onDismissRequest = {
-            showAddGroup = false
-            editingGroup = null
-        }
-    )
 }
 
 @OptIn(ExperimentalFoundationApi::class)

@@ -8,7 +8,6 @@ data class BookExportOptions(
     val exportUseReplace: Boolean = true,
     val enableCustomExport: Boolean = false,
     val exportNoChapterName: Boolean = false,
-    val exportToWebDav: Boolean = false,
     val exportPictureFile: Boolean = false,
     val parallelExportBook: Boolean = false,
     val exportType: Int = 0,

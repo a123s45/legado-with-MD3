@@ -606,9 +606,6 @@ object Restore : KoinComponent {
         val finalMap = normalizeConfigMap(
             map = map,
             keyIsNotIgnore = { BackupConfig.keyIsNotIgnore(it) },
-            decryptWebDavPassword = { runCatching { aes.decryptStr(it) }.getOrNull() },
-            hasLocalWebDavPassword = !appCtx.getPrefString(PreferKey.webDavPassword)
-                .isNullOrBlank(),
         )
         // 经快照层批量恢复：立即对读侧生效（onRestoreFinish 的读取不再依赖回灌时机），单次原子 edit 落盘
         AppConfigStore.putAll(finalMap)

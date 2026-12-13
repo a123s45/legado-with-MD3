@@ -827,19 +827,6 @@ internal fun HomeDashboardContent(
                 onClick = { onIntent(HomeIntent.ReadingGoalClick) },
             )
         }
-
-        if (HomeDashboardSection.WebDavBackup in state.visibleSections) {
-            WebDavBackupCard(
-                latestBackup = state.latestBackup,
-                isLoading = state.isBackupLoading,
-                isLoadError = state.isBackupLoadError,
-                isActionRunning = state.isBackupActionRunning,
-                onBackup = { onIntent(HomeIntent.BackupClick) },
-                onRestore = { onIntent(HomeIntent.RestoreClick) },
-                onOpenSettings = { onIntent(HomeIntent.BackupSettingsClick) },
-                onRetry = { onIntent(HomeIntent.RetryBackupInfo) },
-            )
-        }
     }
 }
 
@@ -1603,114 +1590,6 @@ private fun SemiCircleProgress(
     }
 }
 
-@Composable
-private fun WebDavBackupCard(
-    latestBackup: HomeBackupUi?,
-    isLoading: Boolean,
-    isLoadError: Boolean,
-    isActionRunning: Boolean,
-    onBackup: () -> Unit,
-    onRestore: () -> Unit,
-    onOpenSettings: () -> Unit,
-    onRetry: () -> Unit,
-) {
-    val lastBackupText = when {
-        isLoading -> stringResource(R.string.home_loading_webdav_backup)
-        latestBackup != null -> {
-            val date = remember(latestBackup.lastModify) {
-                DateFormat.getDateTimeInstance(
-                    DateFormat.MEDIUM,
-                    DateFormat.SHORT,
-                ).format(Date(latestBackup.lastModify))
-            }
-            stringResource(R.string.home_latest_backup_value, date)
-        }
-
-        isLoadError -> stringResource(R.string.home_webdav_backup_load_error)
-        else -> stringResource(R.string.home_no_webdav_backup)
-    }
-
-    GlassCard(
-        modifier = Modifier.fillMaxWidth(),
-        containerColor = LegadoTheme.colorScheme.surfaceContainerLow,
-    ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                AppIcon(
-                    imageVector = Icons.Default.CloudSync,
-                    contentDescription = null,
-                    tint = LegadoTheme.colorScheme.primary,
-                    modifier = Modifier.offset(y = 1.dp),
-                )
-                Column(modifier = Modifier.weight(1f)) {
-                    AppText(
-                        text = stringResource(R.string.home_webdav_backup),
-                        style = LegadoTheme.typography.titleMediumEmphasized,
-                    )
-                    AppText(
-                        text = lastBackupText,
-                        style = LegadoTheme.typography.bodySmall,
-                        color = if (isLoadError) {
-                            LegadoTheme.colorScheme.error
-                        } else {
-                            LegadoTheme.colorScheme.onSurfaceVariant
-                        },
-                    )
-                }
-                if (isLoading || isActionRunning) {
-                    AppContainedLoadingIndicator(
-                        modifier = Modifier.size(24.dp)
-                    )
-                }
-            }
-
-            if (isLoadError && !isLoading) {
-                SmallTonalButton(
-                    modifier = Modifier.fillMaxWidth(),
-                    onClick = onRetry,
-                    icon = Icons.Default.Refresh,
-                    text = stringResource(R.string.retry),
-                )
-            } else {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    SmallTonalButton(
-                        modifier = Modifier.weight(1f),
-                        onClick = onBackup,
-                        enabled = !isActionRunning,
-                        containerColor = LegadoTheme.colorScheme.surface,
-                        icon = Icons.Default.CloudUpload,
-                        text = stringResource(R.string.backup),
-                    )
-                    SmallTonalButton(
-                        modifier = Modifier.weight(1f),
-                        onClick = onRestore,
-                        enabled = !isActionRunning,
-                        containerColor = LegadoTheme.colorScheme.surface,
-                        icon = Icons.Default.CloudDownload,
-                        text = stringResource(R.string.restore),
-                    )
-                    SmallTonalButton(
-                        modifier = Modifier.weight(1f),
-                        onClick = onOpenSettings,
-                        enabled = !isActionRunning,
-                        containerColor = LegadoTheme.colorScheme.surface,
-                        icon = Icons.Default.Settings,
-                        text = stringResource(R.string.setting),
-                    )
-                }
-            }
-        }
-    }
-}
 
 @Composable
 private fun HomeDashboardSettingsSheet(
@@ -1785,20 +1664,6 @@ private fun HomeDialogs(
         dismissText = stringResource(R.string.cancel),
         onDismiss = { onIntent(HomeIntent.DismissDialog) },
     )
-
-    val restoreDialog = dialog as? HomeDialog.ConfirmRestore
-    AppAlertDialog(
-        show = restoreDialog != null,
-        onDismissRequest = { onIntent(HomeIntent.DismissDialog) },
-        title = stringResource(R.string.restore_confirmation),
-        text = restoreDialog?.let {
-            stringResource(R.string.home_webdav_restore_confirmation, it.backupName)
-        },
-        confirmText = stringResource(R.string.ok),
-        onConfirm = { onIntent(HomeIntent.ConfirmRestore) },
-        dismissText = stringResource(R.string.cancel),
-        onDismiss = { onIntent(HomeIntent.DismissDialog) },
-    )
 }
 
 @Composable
@@ -1826,22 +1691,11 @@ private fun HomeSheets(
                 HomeIntent.BackupDestinationSelected(HomeBackupDestination.Local)
             )
         },
-        onBackupToNetwork = {
-            onIntent(
-                HomeIntent.BackupDestinationSelected(HomeBackupDestination.WebDav)
-            )
-        },
-        onBackupToLocalAndNetwork = {
-            onIntent(
-                HomeIntent.BackupDestinationSelected(HomeBackupDestination.LocalAndWebDav)
-            )
-        },
     )
     RestoreOptionSheet(
         show = sheet is HomeSheet.RestoreOptions,
         onDismissRequest = { onIntent(HomeIntent.DismissSheet) },
         onRestoreFromLocal = { onIntent(HomeIntent.RestoreFromLocal) },
-        onRestoreFromNetwork = { onIntent(HomeIntent.RestoreFromNetwork) },
     )
 }
 
@@ -1868,7 +1722,6 @@ private fun HomeDashboardSection.labelRes(): Int = when (this) {
     HomeDashboardSection.TotalReadTime -> R.string.home_total_reading_time
     HomeDashboardSection.RecentBooks -> R.string.home_recent_books
     HomeDashboardSection.DailyGoal -> R.string.home_today_reading_goal
-    HomeDashboardSection.WebDavBackup -> R.string.home_webdav_backup
 }
 
 private fun bookAccessibilityLabel(

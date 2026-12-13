@@ -27,6 +27,7 @@ import io.legado.app.constant.PreferKey
 import io.legado.app.data.appDb
 import io.legado.app.data.entities.Book
 import io.legado.app.data.entities.BookChapter
+import io.legado.app.data.entities.BookFolder
 import io.legado.app.data.entities.BookSource
 import io.legado.app.data.entities.HttpTTS
 import io.legado.app.data.entities.RssSource
@@ -40,12 +41,13 @@ import io.legado.app.di.mangaEngineModule
 import io.legado.app.domain.gateway.AppLocaleGateway
 import io.legado.app.domain.gateway.AppShellSettingsGateway
 import io.legado.app.domain.gateway.BackupSettingsGateway
+import io.legado.app.domain.gateway.BookshelfSettingsGateway
 import io.legado.app.domain.gateway.OtherSettingsGateway
 import io.legado.app.domain.gateway.ReadSettingsGateway
 import io.legado.app.domain.gateway.ReadStyleGateway
 import io.legado.app.domain.gateway.ThemeSettingsGateway
 import io.legado.app.help.AppFreezeMonitor
-import io.legado.app.help.AppWebDav
+import io.legado.app.help.MainThreadWatchdog
 import io.legado.app.help.CrashHandler
 import io.legado.app.help.DefaultData
 import io.legado.app.help.DispatchersMonitor
@@ -104,6 +106,19 @@ class App : Application(), SingletonImageLoader.Factory {
         // 首行初始化设置快照层：同步预加载 DataStore（触发 SP 迁移），
         // 之后所有 getPref* 门面读取均为纯内存查找，须先于一切主题/配置读取
         AppConfigStore.init(this)
+        // 本地书库定制：一次性把书架默认视图迁移为文件夹分组根目录(2)。
+        // 只迁一次，之后用户可在布局设置里自由切换分组样式，不被反复覆盖。
+        if (!LocalConfig.bookshelfFolderViewMigrated) {
+            AppConfigStore.putInt(PreferKey.bookGroupStyle, 2)
+            LocalConfig.bookshelfFolderViewMigrated = true
+        }
+        // 本地书库定制：一次性把阅读进度条行为迁移为全书章节模式(chapter)。
+        // 老用户偏好里已存 "page"（章节内），改代码默认值对他们不生效，需强制刷一次。
+        // 只迁一次，之后用户可在阅读设置里自由切换回章节内(page)。
+        if (!LocalConfig.progressBarBehaviorMigrated) {
+            AppConfigStore.putString(PreferKey.progressBarBehavior, "chapter")
+            LocalConfig.progressBarBehaviorMigrated = true
+        }
         // 一次性迁移：把旧版语言偏好写入 AppCompat per-app locales，之后交由
         // autoStoreLocales 持久化。不能每次启动都执行——API 33+ 上会覆盖用户在
         // 系统设置里选择的应用语言，API <33 上此时 AppCompat 存储尚未加载、
@@ -116,6 +131,9 @@ class App : Application(), SingletonImageLoader.Factory {
             androidContext(this@App)
             modules(appDatabaseModule, appModule, mangaEngineModule)
         }
+        // 主线程卡顿哨兵：卡住超过 800ms 就把调用栈记进日志，
+        // 书库大了偶发"未响应"时能直接看出卡在哪（应用内「日志」页可见）。
+        MainThreadWatchdog.start()
         @Suppress("DEPRECATION")
         AppConfig.initialize(
             shellGateway = get(),
@@ -192,10 +210,8 @@ class App : Application(), SingletonImageLoader.Factory {
         Coroutine.async {
             get<BackupSettingsGateway>().settings
                 .map {
-                    listOf(it.webDavUrl, it.webDavDir, it.webDavAccount, it.webDavPassword)
                 }
                 .distinctUntilChanged()
-                .collect { AppWebDav.upConfig() }
         }
         // themeMode 是日夜的唯一来源，除外观设置外（阅读页快捷按钮、主题包、恢复备份）
         // 也会直接写网关。AppCompat 的夜间模式统一跟随网关，否则资源配置不变，
@@ -226,6 +242,26 @@ class App : Application(), SingletonImageLoader.Factory {
             launch { installGmsTlsProvider(appCtx) }
             //初始化封面
             BookCover.toString()
+            // 本地书库定制：确保两个默认常驻文件夹（已读/网络源）存在。
+            // 用固定负数 id 直接插入，只建一次；即使中断，下次按 id 查缺补漏。
+            if (!LocalConfig.defaultFoldersInitialized) {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    val defaults = arrayOf(
+                        BookFolder.ID_READ to BookFolder.NAME_READ,
+                        BookFolder.ID_NETWORK to BookFolder.NAME_NETWORK,
+                    )
+                    defaults.forEach { (fid, name) ->
+                        if (appDb.bookFolderDao.get(fid) == null) {
+                            runCatching {
+                                appDb.bookFolderDao.insert(
+                                    BookFolder(id = fid, parentId = BookFolder.ROOT_ID, name = name, sortOrder = fid.toInt())
+                                )
+                            }
+                        }
+                    }
+                }
+                LocalConfig.defaultFoldersInitialized = true
+            }
             //清除过期数据
             appDb.cacheDao.clearDeadline(System.currentTimeMillis())
             if (getPrefBoolean(PreferKey.autoClearExpired, true)) {
@@ -248,11 +284,6 @@ class App : Application(), SingletonImageLoader.Factory {
             }
             //调整排序序号
             SourceHelp.adjustSortNumber()
-            //同步阅读记录
-            if (backupGateway.currentSettings.syncBookProgress) {
-                AppWebDav.upConfig()
-                AppWebDav.downloadAllBookProgress()
-            }
         }
     }
 

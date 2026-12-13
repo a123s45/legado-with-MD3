@@ -54,6 +54,7 @@ import androidx.compose.material.icons.automirrored.outlined.FormatListBulleted
 import androidx.compose.material.icons.filled.Book
 import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.Code
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.Person
@@ -114,7 +115,6 @@ import coil3.size.Size
 import io.legado.app.R
 import io.legado.app.constant.BookType
 import io.legado.app.data.entities.BaseSource
-import io.legado.app.data.entities.BookGroup
 import io.legado.app.data.entities.BookSource
 import io.legado.app.data.entities.SearchBook
 import io.legado.app.help.WebCacheManager
@@ -196,7 +196,6 @@ import top.yukonga.miuix.kmp.basic.TopAppBar as MiuixTopAppBar
 @Composable
 fun BookInfoScreen(
     state: BookInfoUiState,
-    groups: ImmutableList<BookGroup>,
     onIntent: (BookInfoIntent) -> Unit,
     onBack: () -> Unit,
     onOpenExplore: (title: String, url: String) -> Unit = { _, _ -> },
@@ -258,7 +257,6 @@ fun BookInfoScreen(
     }) {
         BookInfoScreenContent(
             state = state,
-            groups = groups,
             onIntent = onIntent,
             onBack = onBack,
             sharedTransitionScope = sharedTransitionScope,
@@ -304,7 +302,6 @@ fun BookInfoScreen(
 @Composable
 private fun BookInfoScreenContent(
     state: BookInfoUiState,
-    groups: ImmutableList<BookGroup>,
     onIntent: (BookInfoIntent) -> Unit,
     onBack: () -> Unit,
     sharedTransitionScope: SharedTransitionScope?,
@@ -473,7 +470,6 @@ private fun BookInfoScreenContent(
                                         book = book,
                                         highlightedTags = state.highlightedTags,
                                         kindLabels = state.kindLabels,
-                                        groupNames = state.groupNames,
                                         onKindClick = onOpenExplore,
                                         onCoverClick = { onIntent(BookInfoIntent.CoverClick) },
                                         onCoverLongClick = { onIntent(BookInfoIntent.CoverLongClick) },
@@ -504,9 +500,9 @@ private fun BookInfoScreenContent(
                                             hasShelfDuplicates = state.shelfDuplicates.isNotEmpty(),
                                             onShelfClick = { onIntent(BookInfoIntent.ShelfClick) },
                                             onTocClick = { onIntent(BookInfoIntent.TocClick) },
-                                            onGroupClick = { onIntent(BookInfoIntent.GroupClick) },
+                                            onGroupClick = { onIntent(BookInfoIntent.MoveToFolderClick) },
                                             onSourceClick = { onIntent(BookInfoIntent.ChangeSourceClick) },
-                                            onReadRecordClick = { onIntent(BookInfoIntent.ReadRecordClick) },
+                                            onReadRecordClick = { onIntent(BookInfoIntent.DeleteClick) },
                                         )
                                         if (
                                             state.characters.isNotEmpty() ||
@@ -593,6 +589,17 @@ private fun BookInfoScreenContent(
         }
     }
 
+    // 本地书库定制：打开「移动到文件夹」时现查文件夹列表（含已读/网络源系统文件夹）
+    val folderRepo = koinInject<io.legado.app.data.repository.BookFolderRepository>()
+    var foldersForPicker by remember {
+        mutableStateOf<List<io.legado.app.data.entities.BookFolder>>(emptyList())
+    }
+    LaunchedEffect(currentSheet) {
+        if (currentSheet == BookInfoSheet.FolderPicker) {
+            foldersForPicker = runCatching { folderRepo.allFolders() }.getOrDefault(emptyList())
+        }
+    }
+
     when (val sheet = renderedSheet) {
         BookInfoSheet.None -> Unit
         BookInfoSheet.CoverPicker -> ChangeCoverSheet(
@@ -602,15 +609,12 @@ private fun BookInfoScreenContent(
             onDismissRequest = { onIntent(BookInfoIntent.DismissSheet) },
             onSelect = { onIntent(BookInfoIntent.SelectCover(it)) },
         )
-        BookInfoSheet.GroupPicker -> {
-            GroupSelectSheet(
-                show = currentSheet == BookInfoSheet.GroupPicker,
-                groups = groups,
-                currentGroupId = state.book?.group ?: 0L,
-                onDismissRequest = { onIntent(BookInfoIntent.DismissSheet) },
-                onConfirm = { onIntent(BookInfoIntent.SelectGroup(it)) },
-            )
-        }
+        BookInfoSheet.FolderPicker -> FolderSelectSheet(
+            show = currentSheet == BookInfoSheet.FolderPicker,
+            folders = foldersForPicker,
+            onDismissRequest = { onIntent(BookInfoIntent.DismissSheet) },
+            onConfirm = { onIntent(BookInfoIntent.SelectFolder(it)) },
+        )
         BookInfoSheet.ShelfDelete -> ShelfDeleteSheet(
             show = currentSheet == BookInfoSheet.ShelfDelete,
             book = state.book?.toConflictSummary(),
@@ -760,7 +764,6 @@ private fun BookInfoLockedContent(
                 book = book,
                 highlightedTags = emptyList(),
                 kindLabels = emptyList(),
-                groupNames = null,
                 onKindClick = { _, _ -> },
                 onCoverClick = {},
                 onCoverLongClick = {},
@@ -1021,32 +1024,13 @@ private fun BookInfoOverflowAction(
                             label = stringResource(R.string.refresh),
                         )
                     )
-                    add(
-                        AppAction(
-                            id = "$MENU_PREFIX${BookInfoMenuAction.ReadRecord.name}",
-                            label = stringResource(R.string.read_record),
-                        )
-                    )
-                    if (state.inBookshelf && book != null) {
+                    // 本地书库定制：移除「阅读记录 / 独立关闭阅读记录 / 重新同步远程书籍 / 上传 WebDav」
+                    // 本地书库定制：改为「移动到文件夹」（分组体系已下线）
+                    if (state.inBookshelf) {
                         add(
                             AppAction(
-                                id = "$MENU_PREFIX${BookInfoMenuAction.ToggleReadRecordDisabled.name}",
-                                label = stringResource(R.string.book_disable_read_record),
-                                checked = book.disableReadRecord,
-                            )
-                        )
-                    }
-                    if (book?.isLocal == true) {
-                        add(
-                            AppAction(
-                                id = "$MENU_PREFIX${BookInfoMenuAction.SyncRemote.name}",
-                                label = stringResource(R.string.re_sync_webdav),
-                            )
-                        )
-                        add(
-                            AppAction(
-                                id = "$MENU_PREFIX${BookInfoMenuAction.Upload.name}",
-                                label = stringResource(R.string.upload_to_remote),
+                                id = "$MENU_PREFIX${BookInfoMenuAction.MoveToFolder.name}",
+                                label = "移动到文件夹",
                             )
                         )
                     }
@@ -1108,6 +1092,14 @@ private fun BookInfoOverflowAction(
                             )
                         )
                     }
+                    if (book?.isLocal == true && book.type and BookType.text > 0) {
+                        add(
+                            AppAction(
+                                id = "$MENU_PREFIX${BookInfoMenuAction.TocScheme.name}",
+                                label = "章节方案",
+                            )
+                        )
+                    }
                     add(
                         AppAction(
                             id = "$MENU_PREFIX${BookInfoMenuAction.ToggleDeleteAlert.name}",
@@ -1136,6 +1128,15 @@ private fun BookInfoOverflowAction(
                             label = stringResource(R.string.log),
                         )
                     )
+                    // 本地书库定制：删除本书（连带本地源文件）
+                    if (state.inBookshelf) {
+                        add(
+                            AppAction(
+                                id = "$MENU_PREFIX${BookInfoMenuAction.Delete.name}",
+                                label = "删除（含源文件）",
+                            )
+                        )
+                    }
                     add(
                         AppAction(
                             id = "$MENU_PREFIX${BookInfoMenuAction.TogglePrivate.name}",
@@ -1303,7 +1304,6 @@ private fun BookInfoHeader(
     book: BookInfoBookUi,
     highlightedTags: List<HighlightedTag>,
     kindLabels: List<String>,
-    groupNames: String?,
     onKindClick: (String, String) -> Unit,
     onCoverClick: () -> Unit,
     onCoverLongClick: () -> Unit,
@@ -1529,7 +1529,7 @@ private fun BookInfoHeader(
                     widthFraction = 0.34f,
                     thickness = 20.dp
                 )
-            } else if (kindLabels.isNotEmpty() || !groupNames.isNullOrBlank()) {
+            } else if (kindLabels.isNotEmpty()) {
                 val kindListState = rememberLazyListState()
                 LazyRow(
                     state = kindListState,
@@ -1538,16 +1538,6 @@ private fun BookInfoHeader(
                         .fadingEdge(kindListState),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    groupNames?.takeIf { it.isNotBlank() }?.let {
-                        item(key = "group-$it") {
-                            TextCard(
-                                text = stringResource(R.string.group_s, it),
-                                textStyle = LegadoTheme.typography.labelLargeEmphasized,
-                                backgroundColor = LegadoTheme.colorScheme.surfaceContainer,
-                                contentColor = LegadoTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
                     itemsIndexed(
                         items = kindLabels,
                         key = { index, label -> "kind-$index-$label" }
@@ -1663,12 +1653,14 @@ private fun BookInfoActions(
             label = stringResource(R.string.change_origin),
             onClick = onSourceClick
         )
-        BookInfoActionCard(
-            modifier = Modifier.weight(1f),
-            icon = Icons.Default.Timeline,
-            label = stringResource(R.string.read_record),
-            onClick = onReadRecordClick
-        )
+        if (inBookshelf) {
+            BookInfoActionCard(
+                modifier = Modifier.weight(1f),
+                icon = Icons.Default.Delete,
+                label = "删除",
+                onClick = onReadRecordClick
+            )
+        }
     }
 }
 

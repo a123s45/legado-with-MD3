@@ -20,6 +20,7 @@ import io.legado.app.data.dao.BookChapterDao
 import io.legado.app.data.dao.BookContentProcessDao
 import io.legado.app.data.dao.BookDao
 import io.legado.app.data.dao.BookGroupDao
+import io.legado.app.data.dao.BookFolderDao
 import io.legado.app.data.dao.BookKnowledgeDao
 import io.legado.app.data.dao.BookMarkingDao
 import io.legado.app.data.dao.BookSeriesDao
@@ -79,6 +80,8 @@ import io.legado.app.data.entities.BookCharacterProfile
 import io.legado.app.data.entities.BookCharacterRelation
 import io.legado.app.data.entities.BookContentProcess
 import io.legado.app.data.entities.BookGroup
+import io.legado.app.data.entities.BookFolder
+import io.legado.app.data.entities.BookFolderRef
 import io.legado.app.data.entities.BookKnowledgeEntry
 import io.legado.app.data.entities.BookMarking
 import io.legado.app.data.entities.ReadAloudAudioDownload
@@ -138,7 +141,7 @@ val appDb by lazy {
 }
 
 @Database(
-    version = 137,
+    version = 138,
     exportSchema = true,
     entities = [Book::class, BookSeries::class, BookGroup::class, BookSource::class, BookChapter::class,
         ReplaceRule::class, SearchBook::class, SearchKeyword::class, Cookie::class,
@@ -157,6 +160,7 @@ val appDb by lazy {
         ChapterRoleAssignment::class, CastCharacter::class, BookCastMemory::class,
         VoicePoolEntity::class, VoicePoolMember::class, VoicePoolGroupEntity::class,
         CloudTtsEngineEntity::class, ExactChapterPageCountEntity::class,
+        BookFolder::class, BookFolderRef::class,
         BgmTrackEntity::class,
         BgmPoolEntity::class, BgmPoolMember::class, BgmPoolGroupEntity::class,
         BgmSceneMark::class, VoiceEffectPreset::class,
@@ -301,6 +305,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract val bookDao: BookDao
     abstract val bookSeriesDao: BookSeriesDao
     abstract val bookGroupDao: BookGroupDao
+    abstract val bookFolderDao: BookFolderDao
     abstract val bookSourceDao: BookSourceDao
     abstract val bookChapterDao: BookChapterDao
     abstract val bookContentProcessDao: BookContentProcessDao

@@ -22,7 +22,6 @@ import io.legado.app.exception.EmptyFileException
 import io.legado.app.exception.NoBooksDirException
 import io.legado.app.exception.NoStackTraceException
 import io.legado.app.exception.TocEmptyException
-import io.legado.app.help.AppWebDav
 import io.legado.app.help.book.BookHelp
 import io.legado.app.help.book.ContentProcessor
 import io.legado.app.help.book.addType
@@ -42,8 +41,6 @@ import io.legado.app.help.book.isUmd
 import io.legado.app.help.book.removeLocalUriCache
 import io.legado.app.help.book.simulatedTotalChapterNum
 import io.legado.app.help.book.upKind
-import io.legado.app.lib.webdav.WebDav
-import io.legado.app.lib.webdav.WebDavException
 import io.legado.app.model.analyzeRule.AnalyzeUrl
 import io.legado.app.model.analyzeRule.CustomUrl
 import io.legado.app.utils.ArchiveUtils
@@ -98,7 +95,6 @@ object LocalBook {
             ?: let {
                 book.removeLocalUriCache()
                 val localArchiveUri = book.getArchiveUri()
-                val webDavUrl = book.getRemoteUrl()
                 if (localArchiveUri != null) {
                     // 重新导入对应的压缩包
                     importArchiveFile(localArchiveUri, book.originName) {
@@ -106,9 +102,6 @@ object LocalBook {
                     }.firstOrNull()?.let {
                         getBookInputStream(it)
                     }
-                } else if (webDavUrl != null && downloadRemoteBook(book)) {
-                    // 下载远程链接
-                    getBookInputStream(book)
                 } else {
                     null
                 }
@@ -670,69 +663,5 @@ object LocalBook {
         return localBook
     }
 
-    //下载book对应的远程文件 并更新Book
-    private fun downloadRemoteBook(localBook: Book): Boolean {
-        val webDavUrl = localBook.getRemoteUrl()
-        if (webDavUrl.isNullOrBlank()) throw NoStackTraceException("Book file is not webDav File")
-        try {
-            otherSettingsGateway.currentSettings.defaultBookTreeUri
-                ?: throw NoBooksDirException()
-            // 兼容旧版链接
-            val webdav: WebDav = kotlin.runCatching {
-                WebDav.fromPath(webDavUrl)
-            }.getOrElse {
-                AppWebDav.authorization?.let { WebDav(webDavUrl, it) }
-                    ?: throw WebDavException("Unexpected defaultBookWebDav")
-            }
-            val inputStream = runBlocking {
-                webdav.downloadInputStream()
-            }
-            inputStream.use {
-                if (localBook.isArchive) {
-                    // 压缩包
-                    val archiveUri = saveBookFile(it, localBook.archiveName)
-                    val newBook = importArchiveFile(archiveUri, localBook.originName) { name ->
-                        name.contains(localBook.originName)
-                    }.first()
-                    localBook.origin = newBook.origin
-                    localBook.bookUrl = newBook.bookUrl
-                } else {
-                    // txt epub pdf umd
-                    val oldBook = localBook.copy()
-                    val fileUri = saveBookFile(it, localBook.originName)
-                    val newBookUrl = FileDoc.fromUri(fileUri, false).toString()
-                    if (!oldBook.canSafelyRebindTo(newBookUrl)) {
-                        localBook.cacheLocalUri(fileUri)
-                        return true
-                    }
-
-                    appDb.runInTransaction {
-                        if (oldBook.bookUrl == newBookUrl) {
-                            localBook.origin =
-                                BookType.webDavTag + CustomUrl(webDavUrl).toString()
-
-                            localBook.save()
-                        } else {
-                            val newBook = oldBook.copy(
-                                bookUrl = newBookUrl,
-                                origin = BookType.webDavTag + CustomUrl(webDavUrl).toString()
-                            )
-                            appDb.bookDao.replace(oldBook, newBook)
-                            BookHelp.updateCacheFolder(oldBook, newBook)
-                            localBook.bookUrl = newBookUrl
-                            localBook.origin = newBook.origin
-                        }
-                    }
-                    // 远程恢复的文件可能落在原路径（校验戳不变）或新路径，之前可能记为测不到
-                    LocalBookMetricInvalidation.notifyChanged(localBook.bookUrl)
-                }
-            }
-            return true
-        } catch (e: Exception) {
-            e.printOnDebug()
-            AppLog.put("自动下载webDav书籍失败", e)
-            return false
-        }
-    }
 
 }

@@ -130,6 +130,9 @@ class ReadSettingsRepository(
     suspend fun setMaxLengthWithNoToc(value: Int) =
         settingsRepository.putInt(PreferKey.maxLengthWithNoToc, value)
 
+    suspend fun setAutoSplitLongChapter(value: Boolean) =
+        settingsRepository.putBoolean(PreferKey.autoSplitLongChapter, value)
+
     suspend fun setSelectVibrator(value: Boolean) =
         settingsRepository.putBoolean(PreferKey.selectVibrator, value)
 
@@ -392,7 +395,7 @@ class ReadSettingsRepository(
             useUnderline = compatDsValue(Keys.UseUnderline, false),
             readSliderMode = compatDsValue(Keys.ReadSliderMode, "0"),
             doubleHorizontalPage = compatDsValue(Keys.DoubleHorizontalPage, "0"),
-            progressBarBehavior = compatDsValue(Keys.ProgressBarBehavior, "page"),
+            progressBarBehavior = compatDsValue(Keys.ProgressBarBehavior, "chapter"),
             mouseWheelPage = compatDsValue(Keys.MouseWheelPage, true),
             volumeKeyPage = compatDsValue(Keys.VolumeKeyPage, true),
             volumeKeyPageOnPlay = compatDsValue(Keys.VolumeKeyPageOnPlay, true),
@@ -407,6 +410,7 @@ class ReadSettingsRepository(
             sliderVibrator = compatDsValue(Keys.SliderVibrator, false),
             useNewTocSheet = compatDsValue(Keys.UseNewTocSheet, true),
             maxLengthWithNoToc = compatDsValue(Keys.MaxLengthWithNoToc, 3000),
+            autoSplitLongChapter = compatDsValue(Keys.AutoSplitLongChapter, false),
             themeGridColumns = compatDsValue(Keys.ThemeGridColumns, 4),
             selectVibrator = compatDsValue(Keys.SelectVibrator, false),
             autoChangeSource = compatDsValue(Keys.AutoChangeSource, true),
@@ -539,6 +543,7 @@ class ReadSettingsRepository(
         val SliderVibrator = booleanPreferencesKey(PreferKey.sliderVibrator)
         val UseNewTocSheet = booleanPreferencesKey(PreferKey.useNewTocSheet)
         val MaxLengthWithNoToc = intPreferencesKey(PreferKey.maxLengthWithNoToc)
+        val AutoSplitLongChapter = booleanPreferencesKey(PreferKey.autoSplitLongChapter)
         val SelectVibrator = booleanPreferencesKey(PreferKey.selectVibrator)
         val AutoChangeSource = booleanPreferencesKey(PreferKey.autoChangeSource)
         val AutoSuggestDayNight = booleanPreferencesKey(PreferKey.autoSuggestDayNight)
@@ -681,6 +686,7 @@ internal fun ReadSettings.toGatewayPrefMap(): Map<String, Any?> = mapOf(
     PreferKey.sliderVibrator to sliderVibrator,
     PreferKey.useNewTocSheet to useNewTocSheet,
     PreferKey.maxLengthWithNoToc to maxLengthWithNoToc,
+    PreferKey.autoSplitLongChapter to autoSplitLongChapter,
     PreferKey.selectVibrator to selectVibrator,
     PreferKey.autoChangeSource to autoChangeSource,
     PreferKey.autoSuggestDayNight to autoSuggestDayNight,

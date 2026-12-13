@@ -45,12 +45,10 @@ import io.legado.app.domain.usecase.AiTextFactoryUseCase
 import io.legado.app.domain.usecase.ChangeBookSourceUseCase
 import io.legado.app.domain.usecase.CleanSelectedTextUseCase
 import io.legado.app.domain.usecase.GenerateChapterSummaryUseCase
-import io.legado.app.domain.usecase.GetReadingProgressUseCase
 import io.legado.app.domain.usecase.RelocateMarkingTargetUseCase
 import io.legado.app.domain.usecase.SaveBookContentProcessUseCase
 import io.legado.app.domain.usecase.SaveMarkingUseCase
 import io.legado.app.domain.usecase.SyncReadAloudVoicesUseCase
-import io.legado.app.domain.usecase.UploadReadingProgressUseCase
 import io.legado.app.domain.usecase.VerifyBookmarkTargetUseCase
 import io.legado.app.exception.NoStackTraceException
 import io.legado.app.feature.reader.core.navigation.ReaderChapterPagePosition
@@ -117,8 +115,6 @@ private const val READER_SYNC_MIN_INTERVAL_MS = 250L
  */
 class ReadBookViewModel(
     application: Application,
-    private val getReadingProgressUseCase: GetReadingProgressUseCase,
-    private val uploadReadingProgressUseCase: UploadReadingProgressUseCase,
     val translateChapterUseCase: io.legado.app.domain.usecase.TranslateChapterUseCase,
     private val readSettingsRepository: ReadSettingsRepository,
     private val readBookStyleConfigRepository: ReadStyleGateway,
@@ -486,8 +482,6 @@ class ReadBookViewModel(
         changeSourceSettingsGateway = changeSourceSettingsGateway,
         downloadCacheSettingsGateway = downloadCacheSettingsGateway,
         changeBookSourceUseCase = changeBookSourceUseCase,
-        getReadingProgressUseCase = getReadingProgressUseCase,
-        uploadReadingProgressUseCase = uploadReadingProgressUseCase,
     )
 
     // --- 阅读样式域（无自持状态，styleConfig / activeReminder / eyeProtection 仍在 UiState）---
@@ -635,13 +629,6 @@ class ReadBookViewModel(
         readSettingsRepository.update { it.copy(textSelectMenuConfig = value) }
     }
 
-    /** 云端进度同步域；投影目标 isReadingProgressSyncConfigured 仍留在 UiState 供菜单读。 */
-    private val readingProgressSyncDelegate by lazy {
-        ReadingProgressSyncDelegate(viewModelScope, getReadingProgressUseCase) { configured ->
-            _uiState.update { it.copy(isReadingProgressSyncConfigured = configured) }
-        }
-    }
-
     /** 离线缓存域；范围预览是弹窗瞬态，仍留在 UiState（同 pendingBookmarkTarget）。 */
     private val cacheDelegate by lazy {
         ReadBookCacheDelegate(
@@ -662,7 +649,6 @@ class ReadBookViewModel(
         collectEventBus()
         collectReaderSession()
         collectReadStyle()
-        readingProgressSyncDelegate.start()
         replaceRuleDelegate.start()
     }
 
@@ -793,13 +779,11 @@ class ReadBookViewModel(
                         it.copy(menuState = ReadBookMenuState())
                     }
                 } else {
-                    ensureReadingProgressSyncConfigured()
                     _uiState.update { it.copy(menuState = ReadBookMenuState(visible = true)) }
                 }
             }
 
             is ReadBookIntent.ShowMenu -> {
-                ensureReadingProgressSyncConfigured()
                 _uiState.update { it.copy(menuState = ReadBookMenuState(visible = true)) }
             }
 
@@ -1115,16 +1099,6 @@ class ReadBookViewModel(
                 }
             }
 
-            is ReadBookIntent.MenuCoverProgress -> if (ReadBook.book != null) viewModelScope.launch {
-                // 覆盖云端进度直接走 AppWebDav，必须先等云端初始化结束，否则上传被静默丢弃
-                readingProgressSyncDelegate.ensureConfiguredNow()
-                ReadBook.uploadProgress(true) {
-                    _effects.tryEmit(
-                        ReadBookEffect.ShowToast(context.getString(R.string.upload_book_success))
-                    )
-                }
-            }
-
             is ReadBookIntent.MenuSameTitleRemoved -> {
                 ReadBook.book?.let {
                     val contentProcessor = ContentProcessor.get(it)
@@ -1148,12 +1122,6 @@ class ReadBookViewModel(
                 }
                 _effects.tryEmit(ReadBookEffect.MenuImageStyleChanged(intent.style))
                 ReadBook.loadContent(false)
-            }
-
-            is ReadBookIntent.MenuGetProgress -> {
-                ReadBook.book?.let { book ->
-                    _effects.tryEmit(ReadBookEffect.SyncBookProgress(book))
-                }
             }
 
             is ReadBookIntent.MenuChangeSource -> handleChangeSource()
@@ -1673,8 +1641,6 @@ class ReadBookViewModel(
     private var justInitData = false
 
     private fun handleOnPause() {
-        backupJob?.cancel()
-
         // Read time tracking
         ReadBook.isUiActive = false
         // 进度在离开页面时落库；开书流程本身不落，口径见 ReadBookLoadDelegate.initData。
@@ -1683,50 +1649,16 @@ class ReadBookViewModel(
         ReadBook.commitReadSession()
         ReadBook.cancelPreDownloadTask()
 
-        if (!BuildConfig.DEBUG) {
-            if (backupSettingsGateway.currentSettings.syncBookProgressPlus) {
-                ReadBook.syncProgress()
-            } else {
-                ReadBook.uploadProgress()
-            }
-        }
         justInitData = false
     }
 
     private fun handleOnDispose() {
-        backupJob?.cancel()
         ReadBook.cancelPreDownloadTask()
-    }
-
-    fun onNetworkChanged() {
-        if (
-            backupSettingsGateway.currentSettings.syncBookProgressPlus &&
-            NetworkUtils.isAvailable() &&
-            !justInitData
-        ) {
-            ReadBook.syncProgress(newProgressAction = { progress ->
-                sureNewProgress(progress)
-            })
-        }
     }
 
     /**
      * Start the auto-backup job (called on page change).
      */
-    fun startBackupJob() {
-        backupJob?.cancel()
-        backupJob = viewModelScope.launch(IO) {
-            delay(5 * 60 * 1000) // 5 minutes
-            ReadBook.book?.let { book ->
-                uploadBookProgress(book)
-                coroutineContext.ensureActive()
-                _effects.tryEmit(ReadBookEffect.BackupNow)
-            }
-        }
-    }
-
-    private var backupJob: Job? = null
-
     private fun handleChangeSource() {
         viewModelScope.launch {
             if (readSettingsRepository.currentSettings.defaultSourceChangeAll) {
@@ -2116,7 +2048,6 @@ class ReadBookViewModel(
             delRubyTag = book?.getDelTag(Book.rubyTag) ?: false,
             delHTag = book?.getDelTag(Book.hTag) ?: false,
             sameTitleRemoved = chapterInput?.content?.sameTitleRemoved ?: false,
-            isReadingProgressSyncConfigured = isReadingProgressSyncConfigured(),
             menuConfig = ReadMenuConfig(
                 titleBarIconPosition = ReadBookConfig.titleBarIconPosition,
                 showTitleBarIcons = ReadBookConfig.showTitleBarIcons,
@@ -2220,13 +2151,6 @@ class ReadBookViewModel(
     fun changeTo(book: Book, toc: List<BookChapter>) = loadDelegate.changeTo(book, toc)
 
     fun changeTo(book: Book) = loadDelegate.changeTo(book)
-
-    fun isReadingProgressSyncConfigured(): Boolean = loadDelegate.isReadingProgressSyncConfigured()
-
-    /** 打开阅读菜单时补齐云端配置（上游 `onPrepareOptionsMenu` 的重算时机）。 */
-    fun ensureReadingProgressSyncConfigured() = readingProgressSyncDelegate.ensureConfigured()
-
-    suspend fun uploadBookProgress(book: Book) = loadDelegate.uploadBookProgress(book)
 
     fun openChapter(index: Int, durChapterPos: Int = 0, success: (() -> Unit)? = null) =
         ReadBook.openChapter(index, durChapterPos, success = success)

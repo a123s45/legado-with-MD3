@@ -43,6 +43,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.legado.app.BuildConfig
 import io.legado.app.R
 import io.legado.app.constant.AppConst.appInfo
 import io.legado.app.ui.theme.LegadoTheme
@@ -324,6 +325,19 @@ private fun AboutContent(
                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                 text = versionName,
                 fontSize = 14.sp,
+                textAlign = TextAlign.Center,
+            )
+            // 源码指纹：编译期对全部源码做内容哈希得到的 16 位十六进制，装完包在这里核对，
+            // 一眼就知道手机上的 APK 是不是当前这轮源码编出来的，不必再靠崩溃日志行号去猜。
+            Text(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .graphicsLayer {
+                        alpha = 1 - versionCodeProgress
+                    },
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                text = "源码指纹 ${BuildConfig.SOURCE_FINGERPRINT}",
+                fontSize = 11.sp,
                 textAlign = TextAlign.Center,
             )
         }

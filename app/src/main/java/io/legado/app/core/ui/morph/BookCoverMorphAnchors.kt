@@ -28,6 +28,12 @@ data class BookCoverMorphAnchor(
 object BookCoverMorphAnchors {
     private val anchors = ConcurrentHashMap<String, BookCoverMorphAnchor>()
 
+    /** 锚点表上限。 */
+    private const val MAX_ANCHORS = 80
+
+    /** 淘汰扫描计数：满了以后不必每次都整表找最旧的那个。 */
+    private val sweepTicks = java.util.concurrent.atomic.AtomicInteger(0)
+
     var activeMorphKey by mutableStateOf<String?>(null)
     var activeMorphState by mutableStateOf<BookMorphState?>(null)
 
@@ -110,8 +116,10 @@ object BookCoverMorphAnchors {
             showBadgeDot = showBadgeDot,
             leftBottomText = leftBottomText,
         )
-        // 限制最大缓存容量，保留最近活跃的封面锚点
-        if (anchors.size > 80) {
+        // 限制最大缓存容量，保留最近活跃的封面锚点。
+        // 淘汰要遍历整表，而 report 在书架滚动时是「每本书每帧一次」（上千次/秒）：
+        // 每次都扫一遍属于白烧 CPU，改成每 32 次才真正扫一次，容量最多短暂超出 32 个。
+        if (anchors.size > MAX_ANCHORS && (sweepTicks.incrementAndGet() and 31) == 0) {
             val oldest = anchors.entries.minByOrNull { it.value.timestamp }?.key
             if (oldest != null) anchors.remove(oldest)
         }

@@ -24,7 +24,7 @@ data class ReadSettings(
     val useUnderline: Boolean = false,
     val readSliderMode: String = "0",
     val doubleHorizontalPage: String = "0",
-    val progressBarBehavior: String = "page",
+    val progressBarBehavior: String = "chapter",
     val mouseWheelPage: Boolean = true,
     val volumeKeyPage: Boolean = true,
     val volumeKeyPageOnPlay: Boolean = true,
@@ -42,6 +42,13 @@ data class ReadSettings(
     val sliderVibrator: Boolean = false,
     val useNewTocSheet: Boolean = true,
     val maxLengthWithNoToc: Int = 3000,
+    /**
+     * 长章节自动拆分总开关，默认关闭。
+     *
+     * 关闭时任何书都不会被强行拆成「第一章(1)/(2)」——即使单本书的 config 里
+     * `splitLongChapter` 还是老版本遗留的 true。
+     */
+    val autoSplitLongChapter: Boolean = false,
     /** 阅读主题弹窗（背景网格）的列数。 */
     val themeGridColumns: Int = 4,
     val selectVibrator: Boolean = false,

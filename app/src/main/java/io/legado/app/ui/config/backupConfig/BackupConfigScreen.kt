@@ -100,6 +100,12 @@ fun BackupConfigRouteScreen(
     val importOldLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()
     ) { uri -> uri?.let { ImportOldData.importUri(context, it) } }
+    val exportShelfLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json")
+    ) { uri -> uri?.let { viewModel.onIntent(BackupConfigIntent.ExportShelfLayoutResult(it.toString())) } }
+    val importShelfLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri -> uri?.let { viewModel.onIntent(BackupConfigIntent.ImportShelfLayoutResult(it.toString())) } }
 
     LaunchedEffect(Unit) {
         viewModel.effects.collectLatest { effect ->
@@ -109,6 +115,10 @@ fun BackupConfigRouteScreen(
                     backupAndSelectLauncher.launch(null)
                 BackupConfigEffect.LaunchRestoreFilePicker ->
                     restoreFileLauncher.launch(arrayOf("application/zip"))
+                BackupConfigEffect.LaunchExportShelfLayoutPicker ->
+                    exportShelfLauncher.launch("bookshelf_layout.json")
+                BackupConfigEffect.LaunchImportShelfLayoutPicker ->
+                    importShelfLauncher.launch(arrayOf("application/json", "*/*"))
                 BackupConfigEffect.LaunchImportOldDataPicker -> importOldLauncher.launch(arrayOf("*/*"))
                 is BackupConfigEffect.RequestStoragePermission -> {
                     PermissionsCompat.Builder()
@@ -168,46 +178,7 @@ fun BackupConfigScreen(
             ),
         ) {
             item {
-                SplicedColumnGroup(title = stringResource(R.string.web_dav_set)) {
-                    SearchableSetting("backup.web_dav_url") {
-                        InputSettingItem(
-                            title = stringResource(R.string.web_dav_url),
-                            description = stringResource(R.string.web_dav_url_s),
-                            value = settings.webDavUrl,
-                            defaultValue = "",
-                            onConfirm = { onIntent(BackupConfigIntent.SetWebDavUrl(it)) },
-                        )
-                    }
-                    SearchableSetting("backup.web_dav_account") {
-                        ClickableSettingItem(
-                            title = stringResource(R.string.web_dav_account),
-                            description = stringResource(R.string.web_dav_account_d),
-                            onClick = { onIntent(BackupConfigIntent.OpenWebDavAuth) },
-                        )
-                    }
-                    SearchableSetting("backup.sub_dir") {
-                        InputSettingItem(
-                            title = stringResource(R.string.sub_dir),
-                            value = settings.webDavDir,
-                            defaultValue = "legado",
-                            onConfirm = { onIntent(BackupConfigIntent.SetWebDavDir(it)) },
-                        )
-                    }
-                    SearchableSetting("backup.webdav_device_name") {
-                        InputSettingItem(
-                            title = stringResource(R.string.webdav_device_name),
-                            value = settings.webDavDeviceName,
-                            defaultValue = "",
-                            onConfirm = { onIntent(BackupConfigIntent.SetWebDavDeviceName(it)) },
-                        )
-                    }
-                    SearchableSetting("backup.test_sync_t") {
-                        ClickableSettingItem(
-                            title = stringResource(R.string.test_sync_t),
-                            description = stringResource(R.string.test_sync_d),
-                            onClick = { onIntent(BackupConfigIntent.TestWebDav) },
-                        )
-                    }
+                SplicedColumnGroup(title = stringResource(R.string.backup_restore)) {
                     SearchableSetting("backup.sync_book_progress_t") {
                         SwitchSettingItem(
                             title = stringResource(R.string.sync_book_progress_t),
@@ -277,6 +248,20 @@ fun BackupConfigScreen(
                             },
                         )
                     }
+                    SearchableSetting("backup.export_shelf_layout") {
+                        ClickableSettingItem(
+                            title = stringResource(R.string.export_shelf_layout),
+                            description = stringResource(R.string.export_shelf_layout_summary),
+                            onClick = { onIntent(BackupConfigIntent.RequestExportShelfLayout) },
+                        )
+                    }
+                    SearchableSetting("backup.import_shelf_layout") {
+                        ClickableSettingItem(
+                            title = stringResource(R.string.import_shelf_layout),
+                            description = stringResource(R.string.import_shelf_layout_summary),
+                            onClick = { onIntent(BackupConfigIntent.RequestImportShelfLayout) },
+                        )
+                    }
                     SearchableSetting("backup.restore_ignore") {
                         ClickableSettingItem(
                             title = stringResource(R.string.restore_ignore),
@@ -334,35 +319,12 @@ private fun BackupConfigSheets(
         show = state.activeSheet == BackupConfigSheet.BackupOptions,
         onDismissRequest = { onIntent(BackupConfigIntent.DismissSheet) },
         onBackupToLocal = { onIntent(BackupConfigIntent.RequestBackup("local")) },
-        onBackupToNetwork = { onIntent(BackupConfigIntent.RequestBackup("webdav")) },
-        onBackupToLocalAndNetwork = { onIntent(BackupConfigIntent.RequestBackup("both")) },
     )
     RestoreOptionSheet(
         show = state.activeSheet == BackupConfigSheet.RestoreOptions,
         onDismissRequest = { onIntent(BackupConfigIntent.DismissSheet) },
         onRestoreFromLocal = { onIntent(BackupConfigIntent.RequestLocalRestore) },
-        onRestoreFromNetwork = { onIntent(BackupConfigIntent.RequestNetworkRestore) },
     )
-    AppModalBottomSheet(
-        show = state.activeSheet == BackupConfigSheet.RestoreFiles && state.backupNames.isNotEmpty(),
-        onDismissRequest = { onIntent(BackupConfigIntent.DismissSheet) },
-        title = stringResource(R.string.select_restore_file),
-    ) {
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(bottom = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            items(state.backupNames, key = { it }) { name ->
-                SelectionItemCard(
-                    title = name,
-                    containerColor = LegadoTheme.colorScheme.surface,
-                    onToggleSelection = { onIntent(BackupConfigIntent.RestoreNetwork(name)) },
-                )
-            }
-        }
-    }
     IgnoreItemsSheet(
         show = state.activeSheet == BackupConfigSheet.IgnoreRestoreItems,
         title = stringResource(R.string.restore_ignore),
@@ -481,63 +443,6 @@ private fun BackupConfigDialogs(
     onIntent: (BackupConfigIntent) -> Unit,
 ) {
     val dialog = state.activeDialog
-    val auth = dialog as? BackupConfigDialog.WebDavAuth
-    AppAlertDialog(
-        show = auth != null,
-        onDismissRequest = { onIntent(BackupConfigIntent.DismissDialog) },
-        title = stringResource(R.string.web_dav_account),
-        content = {
-            auth?.let {
-                Column {
-                    AppTextField(
-                        value = it.account,
-                        onValueChange = { value ->
-                            onIntent(BackupConfigIntent.EditWebDavAccount(value))
-                        },
-                        backgroundColor = LegadoTheme.colorScheme.surface,
-                        label = stringResource(R.string.web_dav_account),
-                    )
-                    Spacer(modifier = Modifier.height(12.dp))
-                    AppTextField(
-                        value = it.password,
-                        onValueChange = { value ->
-                            onIntent(BackupConfigIntent.EditWebDavPassword(value))
-                        },
-                        backgroundColor = LegadoTheme.colorScheme.surface,
-                        label = stringResource(R.string.web_dav_pw),
-                        visualTransformation = if (it.passwordVisible) {
-                            VisualTransformation.None
-                        } else {
-                            PasswordVisualTransformation()
-                        },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                        trailingIcon = {
-                            IconButton(onClick = {
-                                onIntent(BackupConfigIntent.TogglePasswordVisibility)
-                            }) {
-                                Icon(
-                                    imageVector = if (it.passwordVisible) {
-                                        Icons.Filled.Visibility
-                                    } else {
-                                        Icons.Filled.VisibilityOff
-                                    },
-                                    contentDescription = stringResource(
-                                        if (it.passwordVisible) R.string.hide_password
-                                        else R.string.show_password
-                                    ),
-                                )
-                            }
-                        },
-                    )
-                }
-            }
-        },
-        confirmText = stringResource(R.string.ok),
-        onConfirm = { onIntent(BackupConfigIntent.SaveWebDavAuth) },
-        dismissText = stringResource(R.string.cancel),
-        onDismiss = { onIntent(BackupConfigIntent.DismissDialog) },
-    )
-
     val fallback = dialog as? BackupConfigDialog.ConfirmLocalRestoreFallback
     ConfirmDialog(
         show = fallback != null,
