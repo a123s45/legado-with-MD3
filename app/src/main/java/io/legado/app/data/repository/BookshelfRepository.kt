@@ -10,7 +10,7 @@ import io.legado.app.domain.model.LocalBookshelfSort
 import io.legado.app.domain.model.settings.BookshelfSettings
 import io.legado.app.model.localBook.localBookFileSize
 import io.legado.app.ui.main.bookshelf.BookShelfItem
-import io.legado.app.utils.cnCompare
+import io.legado.app.utils.sortedByCnKey
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineExceptionHandler
@@ -482,10 +482,7 @@ class BookshelfRepository(
             1 -> if (isDescending) list.sortedByDescending { it.latestChapterTime }
             else list.sortedBy { it.latestChapterTime }
 
-            2 -> if (isDescending)
-                list.sortedWith { o1, o2 -> o2.name.cnCompare(o1.name) }
-            else
-                list.sortedWith { o1, o2 -> o1.name.cnCompare(o2.name) }
+            2 -> list.sortedByCnKey(descending = isDescending) { it.name }
 
             3 -> if (isDescending) list.sortedByDescending { it.order }
             else list.sortedBy { it.order }
@@ -498,10 +495,7 @@ class BookshelfRepository(
             }
             else list.sortedBy { max(it.latestChapterTime, it.durChapterTime) }
 
-            5 -> if (isDescending)
-                list.sortedWith { o1, o2 -> o2.author.cnCompare(o1.author) }
-            else
-                list.sortedWith { o1, o2 -> o1.author.cnCompare(o2.author) }
+            5 -> list.sortedByCnKey(descending = isDescending) { it.author }
 
             else -> if (isDescending) list.sortedByDescending { it.durChapterTime }
             else list.sortedBy { it.durChapterTime }

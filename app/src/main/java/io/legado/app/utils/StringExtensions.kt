@@ -2,7 +2,7 @@
 
 package io.legado.app.utils
 
-import android.annotation.SuppressLint
+import android.icu.text.CollationKey
 import android.icu.text.Collator
 import android.icu.util.ULocale
 import android.net.Uri
@@ -14,7 +14,6 @@ import java.io.File
 import java.lang.Character.codePointCount
 import java.lang.Character.offsetByCodePoints
 import java.net.InetAddress
-import java.util.Locale
 
 
 fun String?.safeTrim() = if (this.isNullOrBlank()) null else this.trim()
@@ -94,13 +93,50 @@ fun String.splitNotBlank(regex: Regex, limit: Int = 0): Array<String> = run {
     this.split(regex, limit).map { it.trim() }.filterNot { it.isBlank() }.toTypedArray()
 }
 
-@SuppressLint("ObsoleteSdkInt")
-fun String.cnCompare(other: String): Int {
-    return if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.N) {
-        Collator.getInstance(ULocale.SIMPLIFIED_CHINESE).compare(this, other)
-    } else {
-        java.text.Collator.getInstance(Locale.CHINA).compare(this, other)
+/**
+ * 复用的中文 Collator（minSdk 26，ICU 一定可用）。
+ *
+ * 构造一个 RuleBasedCollator 要解析整套汉字排序规则，代价是微秒到几十微秒级，
+ * 而且对象本身不小。而 [cnCompare] 处在排序热路径上：书架 1495 本书按书名排一次
+ * 就是约 1.5 万次比较——原实现每次比较都 `Collator.getInstance()` 一遍，
+ * 单次排序会新建上万个 Collator（合计数百 MB 垃圾）。现场证据：
+ * 翻页时 4 个协程线程同时停在 cnCompare，进程 RSS 1.1GB，累计 GC 354s，
+ * 主线程最终因等 GC 被判 ANR（Waited 5002ms for MotionEvent）。
+ *
+ * Collator 不是线程安全的，而排序并发跑在 Dispatchers.Default 的多个线程上，
+ * 所以这里一线程一份，既不共享状态也不重复构造。
+ */
+private val cnCollatorHolder = object : ThreadLocal<Collator>() {
+    override fun initialValue(): Collator = Collator.getInstance(ULocale.SIMPLIFIED_CHINESE)
+}
+
+fun cnCollator(): Collator = cnCollatorHolder.get()!!
+
+fun String.cnCompare(other: String): Int = cnCollator().compare(this, other)
+
+/**
+ * 按中文规则排序，但先把排序键算一遍再用键比较。
+ *
+ * 与 `sortedWith { a, b -> a.cnCompare(b) }` 结果一致（同一个 Collator 派生键），
+ * 区别是 ICU 只在建键时走 [size] 次，比较阶段退化成字节数组比较，不再进 ICU。
+ * 同名文本只建一次键。
+ */
+fun <T> List<T>.sortedByCnKey(
+    descending: Boolean = false,
+    selector: (T) -> String?,
+): List<T> {
+    if (size < 2) return toList()
+    val collator = cnCollator()
+    val keyCache = HashMap<String, CollationKey>(size.coerceAtMost(4096))
+    val decorated = ArrayList<Pair<CollationKey, T>>(size)
+    for (item in this) {
+        val text = selector(item) ?: ""
+        val key = keyCache[text] ?: collator.getCollationKey(text).also { keyCache[text] = it }
+        decorated.add(key to item)
     }
+    val byKey = Comparator<Pair<CollationKey, T>> { a, b -> a.first.compareTo(b.first) }
+    decorated.sortWith(if (descending) byKey.reversed() else byKey)
+    return decorated.map { it.second }
 }
 
 /**
